@@ -73,6 +73,31 @@ _MAX_FAILS = 8
 _FAIL_WINDOW = 300
 
 
+SIGNIN_LOG = db.ROOT / "logs" / "signin.log"
+
+
+def _journal_signin_fail(ip, email, password, why):
+    """One line per REFUSED sign-in, so "why can't I sign in" has an answer.
+
+    Records the time, the visitor's address, the email typed and the reason.
+    NEVER the password: only whether it began or ended with a space, which is
+    what a tablet keyboard adds. Best-effort: a log failure must not break
+    the sign-in page.
+    """
+    if password != password.strip():
+        why += "; password typed with a space at the start or end"
+    try:
+        SIGNIN_LOG.parent.mkdir(parents=True, exist_ok=True)
+        new = not SIGNIN_LOG.exists()
+        with open(SIGNIN_LOG, "a") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} REFUSED ip={ip} "
+                    f"email={email[:80]!r}: {why}\n")
+        if new:
+            SIGNIN_LOG.chmod(0o600)
+    except OSError as e:
+        print(f"warning: could not journal a sign-in ({e}).", file=sys.stderr)
+
+
 def _throttled(ip):
     now = time.time()
     recent = [t for t in _LOGIN_FAILS.get(ip, []) if now - t < _FAIL_WINDOW]
@@ -242,6 +267,8 @@ def login():
         email = (request.form.get("email") or "").strip().lower()
         password = request.form.get("password") or ""
         if _throttled(ip):
+            _journal_signin_fail(ip, email, password,
+                                 "locked out after too many failed tries")
             return render_template("login.html", email=email, error=(
                 "Too many failed attempts. Wait five minutes and try again.")), 429
         user = db.user_by_email(g.db, email)
@@ -252,6 +279,10 @@ def login():
             session["uid"] = user["id"]
             return redirect(_safe_next(request.args.get("next")))
         _LOGIN_FAILS.setdefault(ip, []).append(time.time())
+        _journal_signin_fail(ip, email, password,
+                             "no login with that email" if not user
+                             else "that login is switched off" if not user["active"]
+                             else "wrong password")
         error = "That email and password do not match a login."
     return render_template("login.html", email=email, error=error)
 

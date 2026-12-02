@@ -28,3 +28,6 @@ pdf-cache/
 
 # Suppliers' price lists uploaded by admins (catalog_pricelist.upload_read); data, not code.
 price-lists/
+
+# Refused sign-ins (catalog_web._journal_signin_fail): visitor addresses and emails.
+logs/

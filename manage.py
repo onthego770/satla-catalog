@@ -223,8 +223,10 @@ def cmd_read_price_list(args):
 def cmd_price_list_pdf(args):
     import catalog_pricelist
     con = db.connect()
+    group = tuple(args.group.split(",")) if args.group else ()
+    only = args.only.split(",") if args.only else None      # with --group, the order they print in
     catalog_pricelist.write_pdf(con, _states(con, args.state)[0], args.prices, args.out,
-                                only=set(args.only.split(",")) if args.only else None)
+                                only=only if group or only is None else set(only), group=group)
 
 
 def cmd_store_list(_args):
@@ -363,6 +365,8 @@ def main():
     pp.add_argument("out", help="the PDF file to write")
     pp.add_argument("--prices", action="store_true", help="include the Price column")
     pp.add_argument("--only", help="only these item numbers, separated by commas")
+    pp.add_argument("--group", help="a state's own catalog grouped by one or two of type, country, brand "
+                                    "(e.g. type,brand); the rows then keep the order of --only")
     pp.set_defaults(func=cmd_price_list_pdf)
     au = sub.add_parser("add-user")
     au.add_argument("name")

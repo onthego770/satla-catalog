@@ -332,6 +332,7 @@ def catalog():
     have = db.snapshot(g.db, db.inv_source(g.state))["data"]
     if _price_list(g.state):
         return _list_page(have or {})
+    rows = db.state_products(g.db, g.state)
     products = [{
         "sku": r["sku"], "name": r["name"], "size": r["size"], "brand": r["brand"],
         "cat": r["category"], "type": r["type"], "sweet": r["sweetness"],
@@ -340,9 +341,9 @@ def catalog():
         **({"x": 1} if r["uncataloged"] else {}),
         **({"pv": r["photo_v"]} if r["photo_v"] else {}),
         **({"out": 1} if _out(have, r["sku"]) else {}),
-    } for r in db.state_products(g.db, g.state)]
+    } for r in rows]
     return render_template("catalog.html", products=products, pdf_url=url_for("list_pdf"),
-                           prices=_sees_prices(g.state))
+                           prices=_sees_prices(g.state), kinds=pricelist.kinds(rows))
 
 
 def _list_page(have):
@@ -374,20 +375,31 @@ def list_pdf():
     see prices; anyone else gets the sheet without it whatever they ask.
     `only` limits it to the items the page is showing (the owner, 2026-11-18:
     "the pdf only prints what's been filtered at that moment"). The page
-    posts a form, because a few hundred item numbers do not fit in an address."""
+    posts a form, because a few hundred item numbers do not fit in an address.
+    `g1`, `g2`: what the page has grouped a state's own catalog by (the owner,
+    2026-12-10: by type, country or winery, "two levels deep"); `only` is then
+    every item shown, in the page's order, and the sheet keeps that order."""
     prices = request.values.get("prices") == "1" and _sees_prices(g.state)
     # `only`: the item numbers the page is showing just now (its search, section
     # and brand), separated by commas; absent = the whole list.
-    only = None
+    only, part = None, False
+    group = tuple(dict.fromkeys(k for k in (request.values.get("g1"), request.values.get("g2"))
+                                if k in pricelist.GROUP_BY))
     if request.values.get("only"):
         held = {p["sku"] for p in db.state_products(g.db, g.state)}
-        only = held & set(request.values["only"].split("\n" if "\n" in request.values["only"] else ","))
+        asked = request.values["only"].split("\n" if "\n" in request.values["only"] else ",")
+        only = held & set(asked)
         if not only:
             abort(404)
-        if only == held:
+        part = only != held
+        if group and not _price_list(g.state):
+            only = [sku for sku in dict.fromkeys(asked) if sku in held]
+        elif not part:
             only = None
+    if only is None or _price_list(g.state):
+        group = ()
     try:
-        path = pricelist.pdf_file(g.db, g.state, prices, only)
+        path = pricelist.pdf_file(g.db, g.state, prices, only, group)
     except RuntimeError as e:
         app.logger.error("price list PDF failed: %s", e)
         return render_template("message.html", title="The PDF could not be made", message=(
@@ -396,7 +408,7 @@ def list_pdf():
     resp = send_file(path, mimetype="application/pdf", as_attachment=True, max_age=0,
                      download_name=f"Satla-{_state_name(g.state)}-"
                                    f"{'price-list' if _price_list(g.state) or prices else 'catalog'}-{today}"
-                                   f"{'' if only is None else '-selection'}"
+                                   f"{'-selection' if part else ''}"
                                    f"{'' if prices else '-no-prices'}.pdf")
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -504,11 +516,7 @@ def admin_price_list():
     return redirect(url_for("admin_price_list", job=token))
 
 
-def _out(have, sku):
-    """Out of stock: the state's last inventory read shows 0 cases or fewer
-    (the owner, 2026-11-17: a red "OUT" box like the Mevushal one). Unknown
-    stock (inventory not read yet) is not called out."""
-    return have is not None and sku in have and have[sku] is not None and have[sku] <= 0
+_out = db.out          # out of stock: the rule is db.out(), which the PDF sheet uses too
 
 
 def _when(stamp):

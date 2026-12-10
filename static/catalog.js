@@ -65,7 +65,23 @@
   const KIND = {wine: "Wine", spirits: "Spirits", liq: "Liqueur & Aperitif", sake: "Sake", rtd: "Ready-to-Drink", beer: "Beer"};
   const NARROW = {mev: p => p.mev === "Yes", kfp: p => p.kfp === "Yes"};
   const isPick = k => k.startsWith(SECTION) || k in KIND || k in NARROW || k === "nocat";
-  const S = {q: "", menu: "all", picks: [], subs: {wine: [], spirits: []}, f: blankF(), openF: {country: true}, drawer: false, wide: wideQuery.matches, scroll: 0};
+  /* Group by (the owner, 2026-12-10: "Group by Region (Israel, France,
+     Spain)", "Group by type", "Group by Wineries", and "I'd like to see all of
+     Adir's Red, then Gondola's Red, etc. Not just a blob of all red wines ...
+     maybe we can go two levels deep?"). Under each kind of product (Wine,
+     Spirits ...) the items stand under `g1`, and inside it under `g2`; the
+     one of the three not chosen orders the items inside that. THEN: what may
+     follow each first choice (Winery then Country: his "NO"). The PDF prints
+     the same order: it is sent the items as sorted here. */
+  const GROUPS = {type: "Type", country: "Country", brand: "Winery / Brand"};
+  /* "az" (the owner, 2026-12-10: add "Alphabetical" to the second box, "and
+     then of course, don't break up by letters ... Please make it default to
+     that"): no second level; the items of each group by brand, then name. */
+  const AZ = "az";
+  const THEN = {type: [AZ, "brand", "country"], country: [AZ, "brand", "type"], brand: [AZ, "type"]};
+  const TYPES = [...SUB.wine, ...SUB.spirits];           /* types in this order, any other after them A to Z */
+  const KINDS = JSON.parse(view.dataset.kinds || "[]");  /* the kinds in the sheet's order (pricelist.kinds()) */
+  const S = {q: "", menu: "all", picks: [], subs: {wine: [], spirits: []}, f: blankF(), openF: {country: true}, drawer: false, wide: wideQuery.matches, scroll: 0, g1: "", g2: ""};
   const saved = load(KEY);
   if (saved) {
     S.q = saved.q || ""; S.scroll = saved.scroll || 0;
@@ -79,8 +95,9 @@
     /* only the filters that exist today: a tab saved earlier may hold others */
     for (const k in S.f) if (saved.f && Array.isArray(saved.f[k])) S.f[k] = saved.f[k];
     Object.assign(S.openF, saved.openF || {});
+    if (!LIST && THEN[saved.g1]) { S.g1 = saved.g1; S.g2 = THEN[S.g1].includes(saved.g2) ? saved.g2 : THEN[S.g1][0]; }
   }
-  function save() { store(KEY, {q: S.q, menu: S.menu, picks: S.picks, subs: S.subs, f: S.f, openF: S.openF, scroll: window.scrollY}); }
+  function save() { store(KEY, {q: S.q, menu: S.menu, picks: S.picks, subs: S.subs, f: S.f, openF: S.openF, g1: S.g1, g2: S.g2, scroll: window.scrollY}); }
 
   /* ---------- catalog logic ---------- */
   function kindMatch(k, p) {
@@ -119,6 +136,19 @@
     return a;
   }
   const nFilters = () => Object.values(S.f).reduce((s, a) => s + a.length, 0);
+  /* Two values of one grouping, in the order their headings come: a blank one last. */
+  function groupCmp(k, x, y) {
+    if (!x || !y) return !x - !y;
+    if (k === "type") { const i = TYPES.indexOf(x), j = TYPES.indexOf(y); if (i !== j) return (i < 0) - (j < 0) || i - j; }
+    return norm(x).localeCompare(norm(y));
+  }
+  /* The items shown, in grouped order: kind, g1, g2, the third grouping, then
+     as they were (brand, name). */
+  function grouped(res) {
+    const third = Object.keys(GROUPS).find(k => k !== S.g1 && k !== S.g2);
+    const kind = p => { const i = KINDS.indexOf(p.cat || ""); return i < 0 ? KINDS.length : i; };
+    return [...res].sort((a, b) => kind(a) - kind(b) || groupCmp(S.g1, a[S.g1], b[S.g1]) || (S.g2 === AZ ? 0 : groupCmp(S.g2, a[S.g2], b[S.g2]) || groupCmp(third, a[third], b[third])));
+  }
   const baseList = () => P.filter(p => menuMatch(p) && qMatch(p, S.q));
 
   /* ---------- view parts ---------- */
@@ -143,7 +173,7 @@
   const chipLabel = (k, v) => k === "mev" ? "Mevushal: " + v : k === "kfp" ? "Kosher for Passover" : k === "org" ? "Organic" : v;
 
   function catalogHTML() {
-    const base = baseList(), res = base.filter(p => fMatch(p));
+    const base = baseList(), found = base.filter(p => fMatch(p)), res = S.g1 ? grouped(found) : found;
     const listView = S.menu === "brands" || S.menu === "countries";
     let h = '<div class="srow"><input class="inp" id="q" type="search" data-in="q" placeholder="' + (LIST ? "Search name, section, item number" : "Search name, brand, grape, country, region") + '" value="' + esc(S.q) + '" aria-label="Search products" enterkeyhint="search"></div>';
     h += '<div class="chips" id="menu" role="group" aria-label="Browse menu">' + MENU.map(m => '<button class="chip" data-act="menu" data-m="' + esc(m[0]) + '" aria-pressed="' + (isPick(m[0]) ? S.menu === "all" && S.picks.includes(m[0]) : S.menu === m[0] && !(m[0] === "all" && S.picks.length)) + '">' + esc(m[1]) + "</button>").join("") + "</div>";
@@ -163,7 +193,7 @@
     if (LIST) return h + listHTML(res);
     h += '<div class="cat">';
     if (S.wide) h += '<div><div class="count"><b>Filters</b>' + (nFilters() ? '<button class="link" data-act="clear">Clear all</button>' : "") + "</div>" + filtersHTML(base) + "</div>";
-    h += '<div class="col"><div class="count"><span><b>' + res.length + "</b> of " + P.length + ' products</span>' + pdfHTML(res) +
+    h += '<div class="col"><div class="count"><span><b>' + res.length + "</b> of " + P.length + ' products</span>' + groupHTML() + pdfHTML(res) +
       (S.wide ? "" : '<button class="btn sm" data-act="drawer">Filters' + (nFilters() ? " (" + nFilters() + ")" : "") + "</button>") + "</div>";
     if (nFilters()) {
       h += '<div class="chips" id="active">';
@@ -174,11 +204,33 @@
     else if (!P.length) h += '<div class="empty"><b>No products are listed for this state yet.</b><br>They are read every 30 minutes.</div>';
     else if (!res.length) h += '<div class="empty"><b>No products match.</b><br>Remove a filter or change the search.</div>';
     else {
-      h += '<div class="grid">';
-      for (const p of res) h += '<a class="card" href="/product/' + encodeURIComponent(p.sku) + '">' + photo(p) + '<span class="eyebrow">' + esc(p.brand) + "</span><h3>" + esc(p.name) + '</h3><span class="meta">' + esc([p.type, p.country, p.size].filter(Boolean).join(" · ")) + "</span>" + badges(p) + "</a>";
-      h += "</div>";
+      /* Grouped: a heading for the kind, one for g1 and a light one for g2,
+         each time its value changes (a blank value reads "Other"). */
+      let open = false, k = null, a = null, b = null;
+      if (!S.g1) { h += '<div class="grid">'; open = true; }
+      for (const p of res) {
+        if (S.g1) {
+          const kk = p.cat || "Other", aa = p[S.g1] || "Other", bb = S.g2 === AZ ? "" : p[S.g2] || "Other";
+          const ck = kk !== k, ca = ck || aa !== a, cb = ca || bb !== b;
+          if (cb) {
+            if (open) h += "</div>";
+            if (ck) h += '<h2 class="gk">' + esc(kk) + "</h2>";
+            if (ca) h += '<h3 class="g1">' + esc(aa) + "</h3>";
+            h += (bb ? '<h4 class="g2">' + esc(bb) + "</h4>" : "") + '<div class="grid">';
+            k = kk; a = aa; b = bb; open = true;
+          }
+        }
+        h += '<a class="card" href="/product/' + encodeURIComponent(p.sku) + '">' + photo(p) + '<span class="eyebrow">' + esc(p.brand) + "</span><h3>" + esc(p.name) + '</h3><span class="meta">' + esc([p.type, p.country, p.size].filter(Boolean).join(" · ")) + "</span>" + badges(p) + "</a>";
+      }
+      if (open) h += "</div>";
     }
     return h + "</div></div>";
+  }
+  /* The two Group by boxes, beside the Download buttons (a state's own catalog). */
+  function groupHTML() {
+    const opt = (k, on) => '<option value="' + k + '"' + (k === on ? " selected" : "") + ">" + (GROUPS[k] || (k === AZ ? "Alphabetical" : "None")) + "</option>";
+    return '<span class="grp"><label for="g1">Group by</label><select class="psel" id="g1" data-g="1">' + opt("", S.g1) + Object.keys(GROUPS).map(k => opt(k, S.g1)).join("") + "</select>" +
+      (S.g1 ? '<label for="g2">then by</label><select class="psel" id="g2" data-g="2">' + THEN[S.g1].map(k => opt(k, S.g2)).join("") + "</select>" : "") + "</span>";
   }
 
   /* A price list's page (the owner, 2026-11-18): a sheet like the supplier's,
@@ -195,9 +247,11 @@
   function pdfHTML(res) {
     const pdf = view.dataset.pdfUrl;
     if (!pdf || !res.length) return "";
-    const part = res.length < P.length, shown = part ? " (" + res.length + " shown)" : "";
+    /* Grouped: every item shown is sent, in the order shown, with the two groupings. */
+    const part = res.length < P.length, shown = part ? " (" + res.length + " shown)" : "", by = !LIST && S.g1;
     return '<form class="srow" method="post" action="' + pdf + '" data-pdf="1"><input type="hidden" name="csrf" value="' + esc(view.dataset.csrf) + '">' +
-      (part ? '<input type="hidden" name="only" value="' + esc(res.map(p => p.sku).join(",")) + '">' : "") +
+      (part || by ? '<input type="hidden" name="only" value="' + esc(res.map(p => p.sku).join(",")) + '">' : "") +
+      (by ? '<input type="hidden" name="g1" value="' + S.g1 + '">' + (S.g2 === AZ ? "" : '<input type="hidden" name="g2" value="' + S.g2 + '">') : "") +
       (PRICES ? '<button class="btn sm" name="prices" value="1">Download PDF' + shown + '</button><button class="btn sm">PDF without prices' + shown + "</button>"
               : '<button class="btn sm">Download PDF' + shown + "</button>") + "</form>";
   }
@@ -291,6 +345,11 @@
   document.addEventListener("change", e => {
     const t = e.target;
     if (t.dataset && t.dataset.price) { savePrice(t); return; }
+    if (t.dataset && t.dataset.g) {
+      if (t.dataset.g === "1") { S.g1 = THEN[t.value] ? t.value : ""; S.g2 = S.g1 ? THEN[S.g1][0] : ""; }
+      else if (S.g1 && THEN[S.g1].includes(t.value)) S.g2 = t.value;
+      render(); return;
+    }
     if (!(t.dataset && t.dataset.f)) return;
     toggle(S.f[t.dataset.f], t.dataset.v);
     render();

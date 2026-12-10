@@ -896,29 +896,53 @@ def _is_list(con, state):
     return bool((db.states(con).get(state) or {}).get("price_list"))
 
 
-def _catalog_order(con, state):
-    """A state's own catalog in the order its sheet prints it: category by
-    category, the one with the most items first (items with no category
-    last), and inside a category by brand, then name."""
-    rows = db.state_products(con, state)
+# What a state's own catalog can be grouped by under each category heading
+# (the owner, 2026-12-10: "Group by Region (Israel, France, Spain)", "Group by
+# type (Red, rose, white, sparkling, etc)", "Group by Wineries", and "maybe we
+# can go two levels deep?"): the key the page sends, and the row's field.
+GROUP_BY = {"type": "type", "country": "country", "brand": "brand"}
+
+
+def kinds(rows):
+    """The categories of these products in the order a sheet prints them: the
+    one with the most items first, "" (no category) last. The catalog page
+    gets the same list, so the screen and the PDF agree."""
     size = {}
     for r in rows:
         size[r["category"] or ""] = size.get(r["category"] or "", 0) + 1
-    return sorted(rows, key=lambda r: (not r["category"], -size[r["category"] or ""], r["category"] or ""))
+    return sorted(size, key=lambda c: (not c, -size[c], c))
 
 
-def sheet_rows(con, state, prices, only=None):
+def _catalog_order(con, state):
+    """A state's own catalog in the order its sheet prints it: category by
+    category (kinds()), and inside a category by brand, then name."""
+    rows = db.state_products(con, state)
+    place = {c: n for n, c in enumerate(kinds(rows))}
+    return sorted(rows, key=lambda r: place[r["category"] or ""])
+
+
+def sheet_rows(con, state, prices, only=None, group=()):
     """The state's items as its sheet prints them: dicts with sku, name, brand,
     specs, section, photo (a Path or None) and, when `prices`, price (a float
     or None). A price list: in the list's own order, with upc. A state's own
     catalog: by category (_catalog_order()), with type, country, pack (bottles
-    per case), and the regular price per case. `only`: a set of SKUs to keep
+    per case), `out` (out of stock, db.out(); the owner, 2026-12-10: "place
+    the Out Of Stock badge on the items that are out of stock"), and the
+    regular price per case. `only`: a set of SKUs to keep
     (what the page is showing: the owner, 2026-11-18, "the pdf only prints
-    what's been filtered at that moment"); None = every item."""
+    what's been filtered at that moment"); None = every item. `group`: one
+    or two GROUP_BY keys the page has grouped a state's own catalog by; `only`
+    is then the page's SKUs IN THE PAGE'S ORDER (a list) and the rows keep
+    that order, so the sorting is written once, in static/catalog.js."""
     listed = db.snapshot(con, db.qbo_source(state))["data"] or {}
     is_list = _is_list(con, state)
+    have = None if is_list else db.snapshot(con, db.inv_source(state))["data"]
+    source = ordered(con, state) if is_list else _catalog_order(con, state)
+    if group and not is_list and only is not None:
+        by_sku = {r["sku"]: r for r in source}
+        source = [by_sku[sku] for sku in dict.fromkeys(only) if sku in by_sku]
     rows = []
-    for r in (ordered(con, state) if is_list else _catalog_order(con, state)):
+    for r in source:
         if only is not None and r["sku"] not in only:
             continue
         photo = items.PHOTO_DIR / "grid" / f"{r['sku']}.webp"
@@ -930,18 +954,21 @@ def sheet_rows(con, state, prices, only=None):
         else:
             pack = r["bottles_per_case"]
             row.update(type=r["type"] or "", country=r["country"] or "",
-                       pack="" if not pack else f"{pack:g}")
+                       pack="" if not pack else f"{pack:g}", out=db.out(have, r["sku"]))
         if prices:
             row["price"] = (listed.get(r["sku"]) or {}).get("price")
         rows.append(row)
     return rows
 
 
-def sheet_html(con, state, prices, only=None):
+def sheet_html(con, state, prices, only=None, group=()):
     """The whole sheet as one HTML page for printing: the state's logo, the
     day and the state's contact line, then every item under its section heading, with the Price column only
     when `prices`. A price list's sheet is headed "Price List"; a state's own
-    catalog "Catalog", with the regular price per case when `prices`."""
+    catalog "Catalog", with the regular price per case when `prices`. `group`
+    (see sheet_rows()): under each section heading a band for the first key's
+    value and a light line for the second's ("Red", then "Adir"); a blank
+    value reads "Other"."""
     e = html.escape
     name = db.states(con)[state]["name"]
     contact = db.states(con)[state].get("contact") or ""
@@ -955,15 +982,26 @@ def sheet_html(con, state, prices, only=None):
         heads += f'<th class="num">{"Price" if is_list else "Case price"}</th>'
     body, section = [], None
     cols = 1 + len(columns) + bool(prices)
-    for r in sheet_rows(con, state, prices, only):
-        if r["section"] != section:
+    group = () if is_list else tuple(group)
+    under = [None] * len(group)                    # the value each level's last heading named
+    for r in sheet_rows(con, state, prices, only, group):
+        new = r["section"] != section
+        if new:
             section = r["section"]
             body.append(f'<tr class="sec"><th colspan="{cols}">{e(section)}</th></tr>')
+        for level, key in enumerate(group):
+            value = r[GROUP_BY[key]] or "Other"
+            new = new or value != under[level]     # a new heading above starts every level under it again
+            if new:
+                under[level] = value
+                body.append(f'<tr class="g{level + 1}"><th colspan="{cols}">{e(value)}</th></tr>')
         pic = f'<img src="{_inline(r["photo"])}" alt="">' if r["photo"] else ""
         price = ""
         if prices:
             price = '<td class="num">' + ("" if r["price"] is None else f"${r['price']:,.2f}") + "</td>"
-        cells = "".join(f'<td{attr(cls)}>{e(r[key] or "")}</td>' for key, _head, cls in columns)
+        mark = '<span class="out">OUT</span>' if r.get("out") else ""      # beside the name, as on the page
+        cells = "".join(f'<td{attr(cls)}>{e(r[key] or "")}{mark if key == "name" else ""}</td>'
+                        for key, _head, cls in columns)
         body.append(f'<tr><td class="pic">{pic}</td>{cells}{price}</tr>')
     today = date.today().strftime("%B %-d, %Y")
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{e(name)} {e(title.lower())}</title>
@@ -981,12 +1019,15 @@ table {{ border-collapse: collapse; width: 100% }}
 thead th {{ font-size: 7.5pt; text-transform: uppercase; letter-spacing: .05em; color: #444; text-align: left; padding: 5pt 4pt; border-bottom: 1pt solid #111 }}
 td {{ padding: 3pt 4pt; border-bottom: .5pt solid #bbb; vertical-align: middle }}
 tr {{ break-inside: avoid }}
-tr.sec {{ break-after: avoid }}
+tr.sec, tr.g1, tr.g2 {{ break-after: avoid }}
+tr.g1 th {{ text-align: left; font-size: 9.5pt; background: #f2f4f4; padding: 4pt 4pt; border-bottom: .75pt solid #111 }}
+tr.g2 th {{ text-align: left; font-size: 8.5pt; padding: 5pt 4pt 2pt 10pt; border-bottom: .5pt solid #777 }}
 tr.sec th {{ text-align: left; font-size: 10pt; text-transform: uppercase; letter-spacing: .04em; background: #e4e7e8; padding: 5pt 4pt; border-bottom: 1pt solid #111 }}
 .pic {{ width: 30pt; height: 38pt; padding: 2pt 4pt }}
 .pic img {{ width: 28.5pt; height: 38pt; object-fit: contain; display: block }}
 .mono {{ font-family: "Courier New", "Liberation Mono", monospace; font-size: 8.5pt; white-space: nowrap }}
 .name {{ font-weight: 600 }}
+.out {{ display: inline-block; margin-left: 5pt; padding: 0 3pt; border-radius: 2pt; background: #a3261e; color: #fff; font-size: 7pt; font-weight: 700; letter-spacing: .05em; vertical-align: 1pt; white-space: nowrap }}
 .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums }}
 </style></head><body>
 <header>{f'<img src="{_inline(logo)}" alt="">' if logo else f'<b class="firm">Satla Spirits<small>{e(name)}</small></b>'}
@@ -995,7 +1036,7 @@ tr.sec th {{ text-align: left; font-size: 10pt; text-transform: uppercase; lette
 <tbody>{''.join(body)}</tbody></table></body></html>"""
 
 
-def write_pdf(con, state, prices, path, only=None):
+def write_pdf(con, state, prices, path, only=None, group=()):
     """Print the sheet to a PDF file at `path` with the server's Chromium
     (letter pages, "Page n of N" at the foot). Run from manage.py, never
     inside the web worker."""
@@ -1003,7 +1044,7 @@ def write_pdf(con, state, prices, path, only=None):
 
     PDF_DIR.mkdir(exist_ok=True)
     page_file = PDF_DIR / f".sheet-{os.getpid()}.html"
-    page_file.write_text(sheet_html(con, state, prices, only), encoding="utf-8")
+    page_file.write_text(sheet_html(con, state, prices, only, group), encoding="utf-8")
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
@@ -1034,14 +1075,15 @@ def write_pdf(con, state, prices, path, only=None):
         page_file.unlink(missing_ok=True)
 
 
-def pdf_file(con, state, prices, only=None):
-    """The path of the sheet's PDF (of the SKUs in `only`, or of every item), made now if the list, a price, a photo, the
+def pdf_file(con, state, prices, only=None, group=()):
+    """The path of the sheet's PDF (of the SKUs in `only`, or of every item; grouped by `group`,
+    see sheet_rows()), made now if the list, a price, a photo, the
     logo or the day has changed since the last one (otherwise the kept file is
     returned at once). The printing runs as a separate `manage.py
     price-list-pdf` process, one at a time. Raises RuntimeError with the reason
     when the PDF could not be made."""
     logo = _logo(state)
-    stamp = json.dumps([sheet_rows(con, state, prices, only), date.today().isoformat(),
+    stamp = json.dumps([sheet_rows(con, state, prices, only, group), list(group), date.today().isoformat(),
                         db.states(con)[state].get("contact"),
                         logo.stat().st_mtime if logo else None], default=str, sort_keys=True)
     # A sheet of part of the list is kept apart from the whole one (one of each).
@@ -1052,7 +1094,8 @@ def pdf_file(con, state, prices, only=None):
     tmp = path.with_suffix(".new")
     try:
         _manage(["price-list-pdf", state, str(tmp), *(["--prices"] if prices else []),
-                 *(["--only", ",".join(sorted(only))] if only is not None else [])], 50)
+                 *(["--only", ",".join(only if group else sorted(only))] if only is not None else []),
+                 *(["--group", ",".join(group)] if group else [])], 50)
     except RuntimeError as e:
         raise RuntimeError(f"making the PDF: {e}") from None
     if not tmp.exists():

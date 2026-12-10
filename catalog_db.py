@@ -354,6 +354,14 @@ def company_source(state):
     return "co_" + state.lower()
 
 
+def out(have, sku):
+    """Out of stock: the state's last inventory read (`have`: the data of its
+    inv_source() snapshot) shows 0 cases or fewer (the owner, 2026-11-17: a
+    red "OUT" box like the Mevushal one). Unknown stock (inventory not read
+    yet) is not called out."""
+    return have is not None and sku in have and have[sku] is not None and have[sku] <= 0
+
+
 def inv_source(state):
     """Snapshot key of a state's inventory: which products it has, and cases on hand."""
     return "inv_" + state.lower()

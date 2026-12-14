@@ -296,6 +296,29 @@ def refresh(log=print):
     return results
 
 
+def _invoices():
+    """The library's invoice_pdf module (a QuickBooks invoice as a PDF, and
+    that PDF emailed)."""
+    _library()
+    import invoice_pdf
+    return invoice_pdf
+
+
+def invoice_pdf(state, invoice_id):
+    """The PDF of one invoice of a state's QuickBooks company, as QuickBooks
+    prints it now: the library's get_invoice_pdf() dict (`pdf`, `filename`,
+    ...). A read. Run by `manage.py invoice-pdf`, never inside the web worker."""
+    return _invoices().get_invoice_pdf(state, invoice_id=invoice_id)
+
+
+def send_invoice(state, invoice_id, to, reply_to, signed):
+    """Email one invoice's PDF to `to` and to nobody else, through the
+    library's send_invoice() (the owner, 2026-12-14: "Just to the customer").
+    Run by `manage.py invoice-send`."""
+    return _invoices().send_invoice(state, to, invoice_id=invoice_id,
+                                    reply_to=reply_to, signed=signed)
+
+
 def load_pack(overwrite=False, log=print):
     """Fill products.bottles_per_case and bottle_ml (item data held in Catalog.db)
     from each state's QuickBooks company, then each state's inventory system: the

@@ -26,7 +26,9 @@ Local test over plain http: CATALOG_WEB_INSECURE=1 (relaxes the HTTPS-only cooki
 import json
 import os
 import secrets
+import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -798,14 +800,25 @@ def customer(company, cid):
                            sources=_qbo_sources((company,)))
 
 
-@app.route("/invoice/<company>/<iid>")
-@login_required
-def invoice(company, iid):
+def _invoice_of(company, iid):
+    """(the stored invoice, its customer), or a 404 when the invoice does not
+    exist or its customer is not this person's. Every page and button about
+    one invoice goes through here."""
     _use_state(company)
     v = db.invoice(g.db, company, iid)
     if v is None:
         abort(404)
-    c = _customer(company, v["customer_id"])
+    return v, _customer(company, v["customer_id"])
+
+
+@app.route("/invoice/<company>/<iid>")
+@login_required
+def invoice(company, iid):
+    return _invoice_page(company, iid, sent=request.args.get("sent") == "1")
+
+
+def _invoice_page(company, iid, sent=False, problem=None, typed=None):
+    v, c = _invoice_of(company, iid)
     lines, product_sum = [], 0.0
     products = {p["sku"]: p for p in db.state_products(g.db, company)}
     for ln in json.loads(v["lines"]):
@@ -825,7 +838,82 @@ def invoice(company, iid):
                            adjustment=adjustment if abs(adjustment) >= 0.01 else None,
                            customer_name=c["name"], orders=_takes_orders(company),
                            company_name=_state_name(company),
-                           sources=_qbo_sources((company,)))
+                           sources=_qbo_sources((company,)),
+                           # Email to customer: the address QuickBooks holds on the
+                           # invoice, else the customer's; the person can type over it.
+                           send_to=typed if typed is not None else (
+                               db.invoice_bill_email(g.db, company, iid) or c["email"] or ""),
+                           sends=[{"to": r["sent_to"], "by": r["by_name"], "when": _when(r["sent_at"])}
+                                  for r in db.invoice_sends(g.db, company, iid)],
+                           just_sent=sent, problem=problem), (200 if problem is None else 400)
+
+
+# --- An invoice as a PDF: download it, or email it to the customer --------------
+# The owner, 2026-12-14: "All users should be able to send an invoice pdf if it
+# exists in QBO"; "Just to the customer ... for sure NOT the state"; "a. send
+# invoice to customer, or b. download as pdf"; "Editable box, keep the record".
+# The PDF is QuickBooks' own, read at the moment of the press (the one place a
+# page waits on QuickBooks). The work is the library's invoice_pdf module, run
+# in a separate `manage.py` process so this worker never loads the QuickBooks
+# client; nothing in QuickBooks is changed.
+
+def _invoice_job(args, timeout=45):
+    """Run `manage.py invoice-pdf` / `invoice-send` and return what it printed
+    (a JSON object). Raises RuntimeError with a reason a person can read."""
+    try:
+        done = subprocess.run([sys.executable, str(db.ROOT / "manage.py"), *args],
+                              capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("QuickBooks took too long to answer.") from None
+    if done.returncode != 0:
+        raise RuntimeError((done.stderr or done.stdout or "no reason given").strip().splitlines()[-1][-400:])
+    try:
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError("the answer could not be read.") from None
+
+
+@app.route("/invoice/<company>/<iid>/pdf")
+@login_required
+def invoice_pdf(company, iid):
+    """Download PDF: the invoice as QuickBooks prints it now."""
+    v, _c = _invoice_of(company, iid)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "invoice.pdf")
+        try:
+            info = _invoice_job(["invoice-pdf", company, v["id"], out])
+            with open(out, "rb") as f:
+                data = f.read()
+        except (RuntimeError, OSError) as e:
+            app.logger.error("invoice PDF %s %s failed: %s", company, iid, e)
+            return render_template("message.html", title="The PDF could not be fetched", message=(
+                f"QuickBooks did not give the PDF of invoice {v['doc_number']}: {e}")), 502
+    resp = Response(data, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{info["filename"]}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/invoice/<company>/<iid>/send", methods=["POST"])
+@login_required
+def invoice_send(company, iid):
+    """Email to customer: the invoice's PDF to the address in the box, and to
+    nobody else; replies go to the person who pressed Send. Each send is
+    written down (db.record_invoice_send)."""
+    v, _c = _invoice_of(company, iid)
+    typed = (request.form.get("to") or "").strip()[:500]
+    if not typed:
+        return _invoice_page(company, iid, problem="Type the email address to send it to.", typed=typed)
+    try:
+        sent = _invoice_job(["invoice-send", company, v["id"], "--to=" + typed,
+                             "--reply-to=" + g.user["email"], "--signed=" + g.user["name"]])
+    except RuntimeError as e:
+        app.logger.error("invoice send %s %s failed: %s", company, iid, e)
+        return _invoice_page(company, iid, problem=str(e), typed=typed)
+    db.record_invoice_send(g.db, company, v["id"], v["doc_number"], v["customer_id"],
+                           sent["to"], g.user, sent.get("message_id"))
+    return redirect(url_for("invoice", company=company, iid=iid, sent=1))
 
 
 # --- New Order and Copy Order (Stage 3) ----------------------------------------

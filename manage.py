@@ -53,6 +53,7 @@ import getpass
 import json
 import secrets
 import sys
+from pathlib import Path
 
 from werkzeug.security import generate_password_hash
 
@@ -229,6 +230,34 @@ def cmd_price_list_pdf(args):
                                 only=only if group or only is None else set(only), group=group)
 
 
+def _invoice_job(job):
+    """Run a QuickBooks invoice job for the site and exit 1 with the reason on
+    the last line when it cannot be done (the site shows that line)."""
+    import catalog_live
+    catalog_live._library()
+    from pipeline_errors import PipelineError
+    try:
+        return job(catalog_live)
+    except PipelineError as e:
+        sys.exit(str(e))
+    except Exception as e:                      # QuickBooks sign-in, network
+        sys.exit(f"QuickBooks could not be reached just now ({type(e).__name__}).")
+
+
+def cmd_invoice_pdf(args):
+    """Write one invoice's PDF, as QuickBooks prints it now, to a file. A read."""
+    inv = _invoice_job(lambda live: live.invoice_pdf(args.state.upper(), args.invoice_id))
+    Path(args.out).write_bytes(inv["pdf"])
+    print(json.dumps({k: v for k, v in inv.items() if k != "pdf"}))
+
+
+def cmd_invoice_send(args):
+    """Email one invoice's PDF to the address(es) given, and to nobody else."""
+    sent = _invoice_job(lambda live: live.send_invoice(
+        args.state.upper(), args.invoice_id, args.to, args.reply_to, args.signed))
+    print(json.dumps(sent))
+
+
 def cmd_store_list(_args):
     _store_list(force=True)
 
@@ -368,6 +397,15 @@ def main():
     pp.add_argument("--group", help="a state's own catalog grouped by one or two of type, country, brand "
                                     "(e.g. type,brand); the rows then keep the order of --only")
     pp.set_defaults(func=cmd_price_list_pdf)
+    ip = sub.add_parser("invoice-pdf")
+    ip.add_argument("state"); ip.add_argument("invoice_id", help="the QuickBooks invoice Id")
+    ip.add_argument("out", help="the PDF file to write")
+    ip.set_defaults(func=cmd_invoice_pdf)
+    isd = sub.add_parser("invoice-send")
+    isd.add_argument("state"); isd.add_argument("invoice_id", help="the QuickBooks invoice Id")
+    isd.add_argument("--to", required=True, help="the address(es) it goes to, split by commas")
+    isd.add_argument("--reply-to"); isd.add_argument("--signed")
+    isd.set_defaults(func=cmd_invoice_send)
     au = sub.add_parser("add-user")
     au.add_argument("name")
     au.add_argument("email")

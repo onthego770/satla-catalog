@@ -175,6 +175,19 @@ CREATE TABLE IF NOT EXISTS qbo_last_prices (
     txn_date    TEXT NOT NULL,      -- YYYY-MM-DD of that invoice
     PRIMARY KEY (company, customer_id, sku)
 );
+CREATE TABLE IF NOT EXISTS invoice_sends (
+    n           INTEGER PRIMARY KEY AUTOINCREMENT,
+    company     TEXT NOT NULL,      -- the state whose QuickBooks company holds the invoice
+    invoice_id  TEXT NOT NULL,      -- QuickBooks Invoice Id
+    doc_number  TEXT,
+    customer_id TEXT,
+    sent_to     TEXT NOT NULL,      -- the address(es) the PDF went to, split by ", "
+    sent_at     TEXT NOT NULL,      -- UTC
+    by_name     TEXT NOT NULL,      -- the login that pressed Send
+    by_email    TEXT,
+    message_id  TEXT                -- the email's Message-ID
+);
+CREATE INDEX IF NOT EXISTS invoice_sends_by_invoice ON invoice_sends (company, invoice_id);
 CREATE TABLE IF NOT EXISTS hidden_items (
     sku       TEXT PRIMARY KEY,   -- an inventory item kept off Admin > Add items (both states)
     hidden_at TEXT NOT NULL,
@@ -662,6 +675,31 @@ def order_days(con, company):
 def invoice(con, company, iid):
     return con.execute("SELECT * FROM qbo_invoices WHERE company = ? AND id = ?",
                        (company, iid)).fetchone()
+
+
+def invoice_bill_email(con, company, iid):
+    """The email address QuickBooks holds ON the invoice (its BillEmail), from
+    the kept copy of the whole invoice; '' when it has none."""
+    r = con.execute("SELECT json_extract(raw, '$.BillEmail.Address') FROM qbo_invoice_history "
+                    "WHERE company = ? AND id = ?", (company, iid)).fetchone()
+    return (r[0] or "").strip() if r else ""
+
+
+def invoice_sends(con, company, iid):
+    """Every time this invoice's PDF was emailed from the site, newest first
+    (the owner, 2026-12-14: "keep the record")."""
+    return con.execute("SELECT * FROM invoice_sends WHERE company = ? AND invoice_id = ? "
+                       "ORDER BY n DESC", (company, iid)).fetchall()
+
+
+def record_invoice_send(con, company, iid, doc_number, customer_id, sent_to, user, message_id):
+    """Write down that an invoice's PDF was emailed: to whom, when and by which
+    login. Nothing is emailed to anyone on our side; this row is the record."""
+    with con:
+        con.execute("INSERT INTO invoice_sends (company, invoice_id, doc_number, customer_id, "
+                    "sent_to, sent_at, by_name, by_email, message_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (company, iid, doc_number, customer_id, ", ".join(sent_to), now_utc(),
+                     user["name"], user["email"], message_id))
 
 
 def last_prices(con, company, cid):

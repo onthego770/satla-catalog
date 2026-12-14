@@ -284,3 +284,8 @@ a.btn{text-decoration:none}
 .gk{font:700 15px/1.2 var(--body);text-transform:uppercase;letter-spacing:.04em;background:var(--fill);border-bottom:1.5px solid var(--ink);padding:8px 10px;margin:18px 0 0}
 .g1{font:700 16px/1.2 var(--body);border-bottom:1.5px solid var(--ink);padding:0 0 4px;margin:16px 0 4px}
 .g2{font:600 13px/1.2 var(--body);color:var(--ink);margin:12px 0 6px}
+
+/* Invoice PDF: download, and email to the customer (2026-12-14) */
+.invpdf{border:1.5px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;max-width:560px}
+.invpdf h3{margin:0}
+.invpdf .sends{margin:0;padding-left:18px}

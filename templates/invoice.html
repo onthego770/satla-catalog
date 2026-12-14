@@ -11,6 +11,8 @@
    </div>
    {% if orders %}<a class="btn" href="{{ url_for('order', company=v['company'], cid=v['customer_id'], copy=v['id']) }}">Copy Order</a>{% endif %}
   </div>
+  {% if just_sent and sends %}<p class="okbox" role="status">Sent to {{ sends[0].to }}.</p>{% endif %}
+  {% if problem %}<p class="alert" role="alert"><b>The invoice was NOT sent.</b> {{ problem }}</p>{% endif %}
   <div class="tw"><table>
     <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
     <tbody>
@@ -27,6 +29,24 @@
     </tbody>
   </table></div>
   <p class="meta">Read-only copy of the QuickBooks invoice.</p>
+  <div class="invpdf">
+    <h3>Invoice PDF</h3>
+    <p class="meta">The invoice as QuickBooks prints it, fetched from QuickBooks when you press.</p>
+    <div><a class="btn" href="{{ url_for('invoice_pdf', company=v['company'], iid=v['id']) }}">Download PDF</a></div>
+    <form method="post" action="{{ url_for('invoice_send', company=v['company'], iid=v['id']) }}" class="col">
+      <input type="hidden" name="csrf" value="{{ form_token() }}">
+      <label class="field">Email it to the customer
+        <span class="srow"><input class="inp" type="text" inputmode="email" autocapitalize="none" autocomplete="off" spellcheck="false" name="to" value="{{ send_to }}" placeholder="name@example.com" required>
+        <button class="btn pri" type="submit">Send</button></span>
+        <span class="meta">It goes to this address only (several: split them with commas). A reply comes to you.</span>
+      </label>
+    </form>
+    {% if sends %}
+    <ul class="meta sends">
+      {% for s in sends %}<li>Sent to {{ s.to }} by {{ s.by }}, <time datetime="{{ s.when.iso }}">{{ s.when.text }}</time></li>{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
   {% include "_qbo_asof.html" %}
 </div></main>
 {% endblock %}

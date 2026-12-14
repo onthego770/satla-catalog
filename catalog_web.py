@@ -717,7 +717,7 @@ def _brief(company, cid, today=None):
     The products are the ones New Order offers (_order_products()), so what is
     suggested is exactly what can be ordered."""
     products = (_invoiced_products(company) if not _takes_orders(company)
-                else {p["sku"]: p for p in _order_products(company, cid)})
+                else {p["sku"]: p for p in _order_products(company, cid, barred=True)})
     return insight.brief(_book(company), cid, products, today or _today())
 
 
@@ -808,6 +808,7 @@ def customer(company, cid):
     address = ", ".join(x for x in (c["street"], place) if x)
     return render_template("customer.html", c=c, address=address, invoices=invoices,
                            brief=_brief(company, cid, today), words=insight.STATUS_WORDS,
+                           no_spirits=db.no_spirits(c),
                            invoice_sent=sent, send_to=send_to, max_invoices=MAX_INVOICES,
                            rules=insight.RULES, today=today, orders=_takes_orders(company),
                            company_name=_state_name(company),
@@ -999,12 +1000,20 @@ def customer_invoices(company, cid):
 # stored here. Send posts it once; this side checks every line again against
 # Catalog.db, writes the email and hands it to the library's mail_send.
 
-def _order_products(company, cid):
+def _order_products(company, cid, barred=False):
     """Every product of the customer's state as the order screen needs it:
     `reg` is the regular price per case in that state's QuickBooks company
     (None = cannot be ordered), `prev` is what this customer last paid, `hand`
     is cases on hand in that state's inventory. A product the state does not
-    have is not listed, so it cannot be ordered there."""
+    have is not listed, so it cannot be ordered there.
+
+    A customer whose SPIRITS field in QuickBooks says No gets no spirits (the
+    owner, 2026-12-14: "remove any spirits from the Ordering forms whne
+    Spirits is set to NO"): they are left out, so New Order does not list
+    them, Copy Order drops them and Send refuses them. `barred=True` keeps
+    them in, marked `barred`, for the customer page, which still shows what
+    was bought but never suggests one (insight.brief())."""
+    bar = db.no_spirits(_customer(company, cid))
     prices = db.snapshot(g.db, db.qbo_source(company))["data"] or {}
     have = db.snapshot(g.db, db.inv_source(company))["data"] or {}
     last = db.last_prices(g.db, company, cid)
@@ -1012,7 +1021,10 @@ def _order_products(company, cid):
     for r in db.state_products(g.db, company):
         sku = r["sku"]
         hand, prev = have[sku], last.get(sku)
-        out.append({"sku": sku, "name": r["name"], "size": r["size"], "brand": r["brand"],
+        stop = bar and db.is_spirits(r)
+        if stop and not barred:
+            continue
+        out.append({**({"barred": 1} if stop else {}), "sku": sku, "name": r["name"], "size": r["size"], "brand": r["brand"],
                     "pv": r["photo_v"], "cat": r["category"], "grape": r["grape"], "country": r["country"],
                     "region": r["region"], "reg": (prices.get(sku) or {}).get("price"),
                     "hand": _cases(hand) if hand is not None else None,
@@ -1055,6 +1067,7 @@ def order(company, cid):
                           for ln in json.loads(v["lines"])]}
     info = {"co": company, "id": cid, "name": c["name"], "state": _state_name(company),
             "to": _order_to(company), "me": g.user["email"], "copy": copy,
+            "nospirits": db.no_spirits(c),
             "back": url_for("customer", company=company, cid=cid),
             "send": url_for("order_send", company=company, cid=cid),
             "nonce": secrets.token_urlsafe(12)}

@@ -82,7 +82,8 @@
       (ok ? '<div class="qty">' + stepper(p) + "</div>" : "") + "</div>";
   }
   const OUT = '<b class="outnote">Out of stock</b>';   /* beside on hand; the red OUT box is by the name */
-  const who = '<span class="meta">' + esc(INFO.name) + ' <span class="st">' + INFO.co + "</span></span>";
+  /* a customer whose SPIRITS field in QuickBooks says No: the server leaves the spirits out of the list */
+  const who = '<span class="meta">' + esc(INFO.name) + ' <span class="st">' + INFO.co + "</span>" + (INFO.nospirits ? ' <span class="tag out">NO SPIRITS</span> No spirits license: spirits are not listed.' : "") + "</span>";
 
   /* ---------- screens ---------- */
   function orderScreen() {
@@ -90,7 +91,7 @@
     let h = '<div class="subbar"><div><button class="link" type="button" data-act="cancel">‹ Cancel</button><h2>New Order</h2>' + who + "</div></div>" +
       '<div class="wrap"><div class="pad"><div class="ord"><div class="col">' +
       '<div class="srow"><input class="inp" id="oq" type="search" placeholder="Search products to add" value="' + esc(S.q) + '" aria-label="Search products to add" enterkeyhint="search"></div>' +
-      '<div class="chips" role="group" aria-label="Category">' + CATS.map(k => '<button class="chip" type="button" data-cat="' + esc(k[0]) + '" aria-pressed="' + (S.cat === k[0]) + '">' + k[1] + "</button>").join("") + "</div>" +
+      '<div class="chips" role="group" aria-label="Category">' + CATS.filter(k => !INFO.nospirits || k[0] === "all" || P.some(p => p.cat === k[0])).map(k => '<button class="chip" type="button" data-cat="' + esc(k[0]) + '" aria-pressed="' + (S.cat === k[0]) + '">' + k[1] + "</button>").join("") + "</div>" +
       '<div class="meta">Showing ' + show.length + " of " + res.length + " products" + (res.length > SHOW ? ". Search to narrow the list." : "") + "</div><div>";
     if (!res.length) h += '<div class="empty"><b>No products match.</b><br>Change the search or the category.</div>';
     h += show.map(oline).join("") + "</div></div>" +

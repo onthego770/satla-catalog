@@ -43,6 +43,29 @@ ALL_INVOICES_FROM = "2000-01-01"   # previous prices use every invoice, however 
 # The customer custom field in QuickBooks that names the customer's salesman.
 # A company that has no such field gives every customer a blank salesman.
 SALESMAN_FIELD = "SALESMAN"
+
+# The customer custom field that says whether the customer may buy spirits (the
+# owner, 2026-12-14: "In FL, not every store is able to sell SPIRITS"; he added
+# it to QuickBooks Florida as a Yes / No drop-down). A drop-down comes back as
+# a numbered choice (the library's custom_field_choice()): SPIRITS_YES is the
+# number that means Yes, confirmed that day on the one customer he had set to
+# Yes. Blank = never answered. Any other choice is No. A company without the
+# field gives '' for everyone.
+SPIRITS_FIELD = "SPIRITS"
+SPIRITS_YES = 1
+
+
+def spirits_answer(value, choice):
+    """'Yes', 'No' or '' from the SPIRITS field's value. `choice` is the
+    library's custom_field_choice(). The words typed out count too, should
+    the field ever be made a text field."""
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    n = choice(value)
+    if n is None:
+        return {"YES": "Yes", "Y": "Yes", "NO": "No", "N": "No"}.get(value.upper(), "")
+    return "Yes" if n == SPIRITS_YES else "No"
 # The library's word for a STATES row with no inventory system behind it.
 PRICE_LIST = "list"
 
@@ -88,7 +111,8 @@ def read_company(state, qb, skus):
     when QuickBooks has none set), `name` what that company calls the item. `customers` and `invoices`
     are rows ready for Catalog.db: a customer's address is the billing address,
     or the shipping address when there is no billing one, and `salesman` is the
-    customer's SALESMAN custom field ('' when blank); an invoice carries its
+    customer's SALESMAN custom field ('' when blank) and `spirits` its SPIRITS
+    field as 'Yes', 'No' or '' (spirits_answer()); an invoice carries its
     product lines as [{sku, name, qty, price, amount}], exactly as QuickBooks
     holds them. `invoices` covers the last HISTORY_DAYS days only.
 
@@ -125,6 +149,8 @@ def read_company(state, qb, skus):
         customers.append({"id": c["id"], "name": c["name"], "contact": c["contact"],
                           "phone": c["phone"], "email": c["email"], "balance": c["balance"],
                           "salesman": custom.get(c["id"], {}).get(SALESMAN_FIELD, ""),
+                          "spirits": spirits_answer(custom.get(c["id"], {}).get(SPIRITS_FIELD, ""),
+                                                    qbo.custom_field_choice),
                           **addr})
     invoices, last_prices, overdue, opened = [], {}, {}, {}
     history, as_read = [], {str(v.Id): v for v in raw_invoices}

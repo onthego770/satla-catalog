@@ -275,6 +275,9 @@ def init():
         if "salesman" not in {r["name"] for r in con.execute("PRAGMA table_info(qbo_customers)")}:
             # Filled by the next refresh; until then only admins see customers.
             con.execute("ALTER TABLE qbo_customers ADD COLUMN salesman TEXT")
+        if "spirits" not in {r["name"] for r in con.execute("PRAGMA table_info(qbo_customers)")}:
+            # Filled by the next refresh; until then nobody is barred from spirits.
+            con.execute("ALTER TABLE qbo_customers ADD COLUMN spirits TEXT")
         if "overdue" not in {r["name"] for r in con.execute("PRAGMA table_info(qbo_customers)")}:
             # Filled by the next refresh; until then the list shows no past-due figure.
             con.execute("ALTER TABLE qbo_customers ADD COLUMN overdue REAL")
@@ -566,11 +569,11 @@ def replace_company(con, company, customers, invoices, last_prices):
         con.executemany(
             "INSERT INTO qbo_customers (company, id, name, street, city, state, zip, "
             "contact, phone, email, balance, overdue, open_n, overdue_n, overdue_since, "
-            "salesman) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "salesman, spirits) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(company, c["id"], c["name"], c["street"], c["city"], c["state"], c["zip"],
               c["contact"], c["phone"], c["email"], c["balance"], c.get("overdue"),
               c.get("open_n"), c.get("overdue_n"), c.get("overdue_since"),
-              c.get("salesman") or "")
+              c.get("salesman") or "", c.get("spirits") or "")
              for c in customers])
         con.executemany(
             "INSERT INTO qbo_invoices (company, id, doc_number, customer_id, txn_date, "
@@ -600,6 +603,26 @@ def keep_invoices(con, company, history):
              for v in history])
     return con.execute("SELECT COUNT(*) FROM qbo_invoice_history WHERE company = ?",
                        (company,)).fetchone()[0]
+
+
+# What a customer WITHOUT a spirits licence may not be offered or sold (the
+# owner, 2026-12-14: "not every store is able to sell SPIRITS ... don't offer up
+# any spirits ... for clients that aren't licensed"): the product categories
+# that are spirits. Ready-to-Drink is here because the catalog's are made with
+# spirits (a 30% Rock & Rye, a bourbon highball). Wine, Sake and Beer are not.
+SPIRITS_CATEGORIES = ("Spirits", "Liqueur & Aperitif", "Ready-to-Drink")
+
+
+def no_spirits(customer):
+    """True when QuickBooks says this customer may not buy spirits: its SPIRITS
+    field is set to No. Yes and blank are both free to buy them (he asked for
+    the bar "when Spirits is set to NO")."""
+    return (customer["spirits"] or "") == "No"
+
+
+def is_spirits(product):
+    """True for a product a customer without a spirits licence may not buy."""
+    return (product["category"] or "") in SPIRITS_CATEGORIES
 
 
 def salesman_key(name):

@@ -12,7 +12,7 @@
           <div>{{ prod(m) }}<br><span class="meta">{{ m.cases|cs }}{{ u }} · last {{ m.last|shortday }} ·
             {% if m.times > 1 %}usually {{ m.qty|cs }}{{ u }} every {{ m.cycle|span }}{% else %}{{ m.qty|cs }}{{ u }}, bought once{% endif %}
             {%- if m.p.prev %} · last paid {{ m.p.prev.p|money }}{% endif %}
-            {%- if not orders %}{% elif m.p.reg is none %} · cannot be ordered{% elif m.p.out %} · <b class="outnote">Out of stock</b>{% elif m.p.hand is not none %} · {{ m.p.hand }} cs on hand{% endif %}</span></div>
+            {%- if not orders %}{% elif m.p.barred %} · <b class="outnote">no spirits license</b>{% elif m.p.reg is none %} · cannot be ordered{% elif m.p.out %} · <b class="outnote">Out of stock</b>{% elif m.p.hand is not none %} · {{ m.p.hand }} cs on hand{% endif %}</span></div>
           <span>{{ pill(m.status) }}</span>
         </div>
 {% endmacro %}
@@ -24,6 +24,7 @@
     <div>
       <h2 class="title">{{ c['name'] }}</h2>
       <span class="meta">QuickBooks company: {{ company_name }} <span class="st">{{ c['company'] }}</span></span>
+      {% if no_spirits %}<br><span class="tag out">NO SPIRITS</span> <span class="meta">No spirits license (QuickBooks): spirits are not suggested and cannot be ordered.</span>{% endif %}
     </div>
     {% if orders %}<a class="btn pri" href="{{ url_for('order', company=c['company'], cid=c['id']) }}">New Order</a>{% endif %}
   </div>

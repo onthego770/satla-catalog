@@ -201,7 +201,8 @@ def brief(bk, cid, products, today):
     `bk` is book() for the customer's state; `products` is {sku: {...}} for the
     products that state sells today, each with name, brand, grape, reg (regular
     price, None = cannot be ordered), prev (what this customer last paid),
-    hand (cases on hand as text) and out (true when out of stock).
+    hand (cases on hand as text), out (true when out of stock) and barred
+    (true when this customer may not buy it: no licence for it).
 
     Returns a dict:
       figures   last order, usual gap and status; sales this year to date and
@@ -215,7 +216,8 @@ def brief(bk, cid, products, today):
       asks      up to three things to ask for today, most pressing first
       due       [{sku, name, qty}]: the OVERDUE and DUE products that can be
                 ordered now, at their usual quantity (New Order starts from it)
-    A product that cannot be ordered or is out of stock is never suggested
+    A product that cannot be ordered, is out of stock or is barred to this
+    customer is never suggested
     (winbacks, gaps, new, asks, due); `bought` shows it all the same.
     """
     R = RULES
@@ -229,7 +231,8 @@ def brief(bk, cid, products, today):
 
     def sellable(sku):
         p = products.get(sku)
-        return p is not None and p["reg"] is not None and not p.get("out")
+        return (p is not None and p["reg"] is not None and not p.get("out")
+                and not p.get("barred"))
 
     # --- every product this customer bought, with its own rhythm --------------
     known = []

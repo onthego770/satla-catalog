@@ -1,0 +1,47 @@
+/* Customer page, the invoice list (the owner, 2026-12-14): "All / Open" on top, a
+   tick box beside each invoice, and one Download PDF and one Email for the ticked
+   ones. The form works without this script; the script adds the All / Open switch,
+   "Tick all listed", the count on the buttons and the limit. An invoice that the
+   switch hides is unticked, so what is sent is always what is seen. */
+"use strict";
+(function () {
+  const form = document.getElementById("invform");
+  if (!form) return;
+  const MAX = +form.dataset.max || 15;
+  const rows = [...form.querySelectorAll(".invrow")];
+  const box = r => r.querySelector('input[name="iid"]');
+  const all = document.getElementById("invall");
+  const count = document.getElementById("invcount");
+  const pdf = form.querySelector('button[value="pdf"]'), send = form.querySelector('button[value="send"]');
+  const shown = () => rows.filter(r => !r.hidden);
+  function update() {
+    const n = rows.filter(r => box(r).checked).length, list = shown();
+    all.checked = list.length > 0 && list.every(r => box(r).checked);
+    pdf.disabled = send.disabled = n === 0 || n > MAX;
+    pdf.textContent = n ? "Download PDF (" + n + ")" : "Download PDF";
+    send.textContent = n ? "Send (" + n + ")" : "Send";
+    count.textContent = n === 0 ? "Tick the invoices to download or email (up to " + MAX + " at a time)."
+      : n > MAX ? n + " ticked: that is more than " + MAX + " at a time. Untick some."
+      : n + (n === 1 ? " invoice ticked." : " invoices ticked.");
+    count.classList.toggle("late", n > MAX);
+  }
+  form.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () => {
+    const open = b.dataset.show === "open";
+    form.querySelectorAll("[data-show]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    rows.forEach(r => { r.hidden = open && r.dataset.open !== "1"; if (r.hidden) box(r).checked = false; });
+    update();
+  }));
+  all.addEventListener("change", () => { shown().forEach(r => { box(r).checked = all.checked; }); update(); });
+  rows.forEach(r => box(r).addEventListener("change", update));
+  form.addEventListener("submit", e => {
+    const b = e.submitter;
+    if (b && b.value === "send") {
+      if (!form.elements.to.value.trim()) { e.preventDefault(); form.elements.to.focus(); return; }
+      setTimeout(() => { send.disabled = true; send.textContent = "Sending…"; }, 0);   /* no second press */
+    }
+  });
+  /* Enter in the address box means Send, not the first button (Download) */
+  form.elements.to.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); if (!send.disabled) send.click(); } });
+  window.addEventListener("pageshow", update);
+  update();
+})();

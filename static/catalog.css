@@ -289,3 +289,14 @@ a.btn{text-decoration:none}
 .invpdf{border:1.5px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;max-width:560px}
 .invpdf h3{margin:0}
 .invpdf .sends{margin:0;padding-left:18px}
+/* the customer page's invoice list: All / Open, a tick box per invoice, one Download and one Email */
+.invbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.invbar .seg{display:flex;gap:6px}
+.invbar .btn[aria-pressed="true"]{background:var(--ink);color:#fff}
+.pickall{display:flex;align-items:center;gap:6px;font-size:13px}
+.invrow{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
+.invrow[hidden]{display:none}
+.invrow input,.pickall input{width:20px;height:20px;flex:none;margin:0 4px}
+.invrow .rowbtn{flex:1;min-width:0;border-bottom:0}
+.invdo{display:flex;flex-direction:column;gap:10px;margin-top:10px;max-width:560px}
+.invdo .meta.late{color:var(--stop)}

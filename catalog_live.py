@@ -304,19 +304,25 @@ def _invoices():
     return invoice_pdf
 
 
-def invoice_pdf(state, invoice_id):
-    """The PDF of one invoice of a state's QuickBooks company, as QuickBooks
-    prints it now: the library's get_invoice_pdf() dict (`pdf`, `filename`,
-    ...). A read. Run by `manage.py invoice-pdf`, never inside the web worker."""
-    return _invoices().get_invoice_pdf(state, invoice_id=invoice_id)
+def invoice_pdf(state, invoice_ids, customer_id=None):
+    """The PDF of one invoice of a state's QuickBooks company, or of several
+    put together into one PDF, as QuickBooks prints them now: {'pdf',
+    'filename', 'invoices': [the library's get_invoice_pdf() dicts, without
+    their PDFs]}. `customer_id`: they must all be that customer's. A read. Run
+    by `manage.py invoice-pdf`, never inside the web worker."""
+    lib = _invoices()
+    many = lib.get_invoice_pdfs(state, invoice_ids=invoice_ids, customer_id=customer_id)
+    name = many[0]["filename"] if len(many) == 1 else f"Invoices-{len(many)}.pdf"
+    return {"pdf": lib.merge_pdfs(v["pdf"] for v in many), "filename": name,
+            "invoices": [{k: x for k, x in v.items() if k != "pdf"} for v in many]}
 
 
-def send_invoice(state, invoice_id, to, reply_to, signed):
-    """Email one invoice's PDF to `to` and to nobody else, through the
-    library's send_invoice() (the owner, 2026-12-14: "Just to the customer").
-    Run by `manage.py invoice-send`."""
-    return _invoices().send_invoice(state, to, invoice_id=invoice_id,
-                                    reply_to=reply_to, signed=signed)
+def send_invoice(state, invoice_ids, to, reply_to, signed, customer_id=None):
+    """Email the PDFs of one or several invoices in ONE email to `to` and to
+    nobody else, through the library's send_invoices() (the owner, 2026-12-14:
+    "Just to the customer"). Run by `manage.py invoice-send`."""
+    return _invoices().send_invoices(state, to, invoice_ids=invoice_ids, customer_id=customer_id,
+                                     reply_to=reply_to, signed=signed)
 
 
 def load_pack(overwrite=False, log=print):

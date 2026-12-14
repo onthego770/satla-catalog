@@ -685,6 +685,24 @@ def invoice_bill_email(con, company, iid):
     return (r[0] or "").strip() if r else ""
 
 
+def customer_open_invoices(con, company, cid, before):
+    """A customer's invoices that are still open and dated before `before`
+    ('YYYY-MM-DD'), newest first: the open ones too old for the customer
+    page's twelve-month list, which shows them all the same."""
+    return con.execute(
+        "SELECT * FROM qbo_invoices WHERE company = ? AND customer_id = ? AND txn_date < ? "
+        "AND balance > 0.004 ORDER BY txn_date DESC, CAST(doc_number AS INTEGER) DESC",
+        (company, cid, before)).fetchall()
+
+
+def customer_bill_emails(con, company, cid):
+    """{invoice id: the email address QuickBooks holds on that invoice} for a
+    customer's invoices that have one (see invoice_bill_email())."""
+    return {r[0]: r[1].strip() for r in con.execute(
+        "SELECT id, json_extract(raw, '$.BillEmail.Address') FROM qbo_invoice_history "
+        "WHERE company = ? AND customer_id = ?", (company, cid)) if r[1] and r[1].strip()}
+
+
 def invoice_sends(con, company, iid):
     """Every time this invoice's PDF was emailed from the site, newest first
     (the owner, 2026-12-14: "keep the record")."""

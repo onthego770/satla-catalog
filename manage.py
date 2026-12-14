@@ -245,16 +245,18 @@ def _invoice_job(job):
 
 
 def cmd_invoice_pdf(args):
-    """Write one invoice's PDF, as QuickBooks prints it now, to a file. A read."""
-    inv = _invoice_job(lambda live: live.invoice_pdf(args.state.upper(), args.invoice_id))
-    Path(args.out).write_bytes(inv["pdf"])
-    print(json.dumps({k: v for k, v in inv.items() if k != "pdf"}))
+    """Write the PDF of one invoice, or of several as one PDF, as QuickBooks
+    prints them now, to a file. A read."""
+    got = _invoice_job(lambda live: live.invoice_pdf(args.state.upper(), args.invoice_ids, args.customer))
+    Path(args.out).write_bytes(got.pop("pdf"))
+    print(json.dumps(got))
 
 
 def cmd_invoice_send(args):
-    """Email one invoice's PDF to the address(es) given, and to nobody else."""
+    """Email the PDFs of one or several invoices, in one email, to the
+    address(es) given and to nobody else."""
     sent = _invoice_job(lambda live: live.send_invoice(
-        args.state.upper(), args.invoice_id, args.to, args.reply_to, args.signed))
+        args.state.upper(), args.invoice_ids, args.to, args.reply_to, args.signed, args.customer))
     print(json.dumps(sent))
 
 
@@ -398,13 +400,16 @@ def main():
                                     "(e.g. type,brand); the rows then keep the order of --only")
     pp.set_defaults(func=cmd_price_list_pdf)
     ip = sub.add_parser("invoice-pdf")
-    ip.add_argument("state"); ip.add_argument("invoice_id", help="the QuickBooks invoice Id")
-    ip.add_argument("out", help="the PDF file to write")
+    ip.add_argument("state"); ip.add_argument("out", help="the PDF file to write")
+    ip.add_argument("invoice_ids", nargs="+", help="QuickBooks invoice Ids; several make one PDF")
+    ip.add_argument("--customer", help="they must all be this QuickBooks customer's")
     ip.set_defaults(func=cmd_invoice_pdf)
     isd = sub.add_parser("invoice-send")
-    isd.add_argument("state"); isd.add_argument("invoice_id", help="the QuickBooks invoice Id")
+    isd.add_argument("state")
+    isd.add_argument("invoice_ids", nargs="+", help="QuickBooks invoice Ids; several go in one email")
     isd.add_argument("--to", required=True, help="the address(es) it goes to, split by commas")
     isd.add_argument("--reply-to"); isd.add_argument("--signed")
+    isd.add_argument("--customer", help="they must all be this QuickBooks customer's")
     isd.set_defaults(func=cmd_invoice_send)
     au = sub.add_parser("add-user")
     au.add_argument("name")

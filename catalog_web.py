@@ -787,14 +787,28 @@ def customer(company, cid):
     c = _customer(company, cid)
     today = _today()
     listed = (today - timedelta(days=insight.RULES["window_days"])).isoformat()
+    # The invoice list (the owner, 2026-12-14: an "All / Open" button on top
+    # and "a checkbox next to each ... so that when he click's Email /
+    # download, it will email all the checked invoices"). Open invoices older
+    # than the twelve months are listed too, or "Open" would miss them.
+    rows = db.customer_invoices(g.db, company, cid, listed)
+    rows += db.customer_open_invoices(g.db, company, cid, listed)
     invoices = [{"id": v["id"], "doc_number": v["doc_number"], "date": _day(v["txn_date"]),
                  "items": len(json.loads(v["lines"])), "total": v["total"],
-                 "open": (v["balance"] or 0) > 0.004}
-                for v in db.customer_invoices(g.db, company, cid, listed)]
+                 "open": (v["balance"] or 0) > 0.004, "balance": v["balance"] or 0}
+                for v in rows]
+    # The Email box starts with the address on the newest invoice that has one,
+    # else the customer's; the person can type over it.
+    bill = db.customer_bill_emails(g.db, company, cid)
+    send_to = next((bill[v["id"]] for v in invoices if v["id"] in bill), "") or c["email"] or ""
+    sent = session.pop("invoices_sent", None)      # just emailed from this page
+    if sent and (sent.get("company"), sent.get("cid")) != (company, cid):
+        sent = None
     place = " ".join(x for x in (", ".join(x for x in (c["city"], c["state"]) if x), c["zip"]) if x)
     address = ", ".join(x for x in (c["street"], place) if x)
     return render_template("customer.html", c=c, address=address, invoices=invoices,
                            brief=_brief(company, cid, today), words=insight.STATUS_WORDS,
+                           invoice_sent=sent, send_to=send_to, max_invoices=MAX_INVOICES,
                            rules=insight.RULES, today=today, orders=_takes_orders(company),
                            company_name=_state_name(company),
                            sources=_qbo_sources((company,)))
@@ -857,6 +871,9 @@ def _invoice_page(company, iid, sent=False, problem=None, typed=None):
 # in a separate `manage.py` process so this worker never loads the QuickBooks
 # client; nothing in QuickBooks is changed.
 
+MAX_INVOICES = 15     # ticked at once on the customer page: each PDF is a wait on QuickBooks
+
+
 def _invoice_job(args, timeout=45):
     """Run `manage.py invoice-pdf` / `invoice-send` and return what it printed
     (a JSON object). Raises RuntimeError with a reason a person can read."""
@@ -882,7 +899,7 @@ def invoice_pdf(company, iid):
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "invoice.pdf")
         try:
-            info = _invoice_job(["invoice-pdf", company, v["id"], out])
+            info = _invoice_job(["invoice-pdf", company, out, v["id"]])
             with open(out, "rb") as f:
                 data = f.read()
         except (RuntimeError, OSError) as e:
@@ -907,13 +924,74 @@ def invoice_send(company, iid):
         return _invoice_page(company, iid, problem="Type the email address to send it to.", typed=typed)
     try:
         sent = _invoice_job(["invoice-send", company, v["id"], "--to=" + typed,
-                             "--reply-to=" + g.user["email"], "--signed=" + g.user["name"]])
+                             "--reply-to=" + g.user["email"], "--signed=" + g.user["name"],
+                             "--customer=" + v["customer_id"]])
     except RuntimeError as e:
         app.logger.error("invoice send %s %s failed: %s", company, iid, e)
         return _invoice_page(company, iid, problem=str(e), typed=typed)
     db.record_invoice_send(g.db, company, v["id"], v["doc_number"], v["customer_id"],
                            sent["to"], g.user, sent.get("message_id"))
     return redirect(url_for("invoice", company=company, iid=iid, sent=1))
+
+
+@app.route("/customer/<company>/<cid>/invoices", methods=["POST"])
+@login_required
+def customer_invoices(company, cid):
+    """The ticked invoices of the customer page's list: `do=pdf` downloads
+    them as ONE PDF, `do=send` emails them in ONE email (a PDF each) to the
+    address in the box and to nobody else. Only this customer's invoices are
+    taken; the library checks that again against QuickBooks."""
+    _use_state(company)
+    c = _customer(company, cid)
+    back = url_for("customer", company=company, cid=cid)
+    ids = []
+    for iid in dict.fromkeys(request.form.getlist("iid")):
+        v = db.invoice(g.db, company, iid)
+        if v is None or v["customer_id"] != c["id"]:
+            abort(404)
+        ids.append(v)
+    send = request.form.get("do") == "send"
+
+    def failed(why):
+        return render_template("message.html", message=why, back=back + "#invoices", back_text=c["name"],
+                               title="Nothing was sent" if send else "No PDF was made"), 400
+
+    if not ids:
+        return failed("Tick at least one invoice first.")
+    if len(ids) > MAX_INVOICES:
+        return failed(f"That is {len(ids)} invoices; at most {MAX_INVOICES} at a time.")
+    wait = 25 + 2 * len(ids)                       # under the web server's own 60 seconds
+    if not send:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "invoices.pdf")
+            try:
+                info = _invoice_job(["invoice-pdf", company, out, "--customer=" + c["id"],
+                                     *[v["id"] for v in ids]], timeout=wait)
+                with open(out, "rb") as f:
+                    data = f.read()
+            except (RuntimeError, OSError) as e:
+                app.logger.error("invoice PDFs %s %s failed: %s", company, cid, e)
+                return failed(f"QuickBooks did not give the PDF: {e}")
+        resp = Response(data, mimetype="application/pdf")
+        resp.headers["Content-Disposition"] = f'attachment; filename="{info["filename"]}"'
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    typed = (request.form.get("to") or "").strip()[:500]
+    if not typed:
+        return failed("Type the email address to send to.")
+    try:
+        sent = _invoice_job(["invoice-send", company, "--to=" + typed,
+                             "--reply-to=" + g.user["email"], "--signed=" + g.user["name"],
+                             "--customer=" + c["id"], *[v["id"] for v in ids]], timeout=wait)
+    except RuntimeError as e:
+        app.logger.error("invoices send %s %s failed: %s", company, cid, e)
+        return failed(str(e))
+    for v in ids:
+        db.record_invoice_send(g.db, company, v["id"], v["doc_number"], v["customer_id"],
+                               sent["to"], g.user, sent.get("message_id"))
+    session["invoices_sent"] = {"cid": cid, "company": company, "to": ", ".join(sent["to"]),
+                                "numbers": [v["doc_number"] for v in ids]}
+    return redirect(back + "#invoices")
 
 
 # --- New Order and Copy Order (Stage 3) ----------------------------------------

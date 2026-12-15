@@ -46,26 +46,23 @@ SALESMAN_FIELD = "SALESMAN"
 
 # The customer custom field that says whether the customer may buy spirits (the
 # owner, 2026-12-14: "In FL, not every store is able to sell SPIRITS"; he added
-# it to QuickBooks Florida as a Yes / No drop-down). A drop-down comes back as
-# a numbered choice (the library's custom_field_choice()): SPIRITS_YES is the
-# number that means Yes, confirmed that day on the one customer he had set to
-# Yes. Blank = never answered. Any other choice is No. A company without the
-# field gives '' for everyone.
+# it to QuickBooks Florida as a Yes / No drop-down). A drop-down comes back as a
+# code, which the library turns into its word (custom_field_word(), from its
+# table CUSTOM_FIELD_CHOICES: 1 = Yes, 2 = No, both confirmed that day on a
+# customer he had set). Blank = never answered. A company without the field
+# gives '' for everyone.
 SPIRITS_FIELD = "SPIRITS"
-SPIRITS_YES = 1
 
 
-def spirits_answer(value, choice):
-    """'Yes', 'No' or '' from the SPIRITS field's value. `choice` is the
-    library's custom_field_choice(). The words typed out count too, should
-    the field ever be made a text field."""
-    value = str(value or "").strip()
-    if not value:
+def spirits_answer(word):
+    """'Yes', 'No' or '' from the SPIRITS field's word (the library's
+    custom_field_word()). The words typed out count too, should the field ever
+    be made a text field. A choice the library's table does not know ('#3')
+    counts as No: for a licence, the careful side."""
+    word = str(word or "").strip().upper()
+    if not word:
         return ""
-    n = choice(value)
-    if n is None:
-        return {"YES": "Yes", "Y": "Yes", "NO": "No", "N": "No"}.get(value.upper(), "")
-    return "Yes" if n == SPIRITS_YES else "No"
+    return {"YES": "Yes", "Y": "Yes"}.get(word, "No")
 # The library's word for a STATES row with no inventory system behind it.
 PRICE_LIST = "list"
 
@@ -149,8 +146,8 @@ def read_company(state, qb, skus):
         customers.append({"id": c["id"], "name": c["name"], "contact": c["contact"],
                           "phone": c["phone"], "email": c["email"], "balance": c["balance"],
                           "salesman": custom.get(c["id"], {}).get(SALESMAN_FIELD, ""),
-                          "spirits": spirits_answer(custom.get(c["id"], {}).get(SPIRITS_FIELD, ""),
-                                                    qbo.custom_field_choice),
+                          "spirits": spirits_answer(qbo.custom_field_word(
+                              SPIRITS_FIELD, custom.get(c["id"], {}).get(SPIRITS_FIELD, ""))),
                           **addr})
     invoices, last_prices, overdue, opened = [], {}, {}, {}
     history, as_read = [], {str(v.Id): v for v in raw_invoices}

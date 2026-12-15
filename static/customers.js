@@ -12,7 +12,7 @@
   const KEY = "satla.customers.v2." + document.body.dataset.state;
   C.forEach(c => { c.hay = norm(c.name + " " + c.city); });
   const saved = load(KEY) || {};
-  const S = {q: saved.q || "", sort: ["due", "late"].includes(saved.sort) ? saved.sort : "az"};
+  const S = {q: saved.q || "", sort: ["due", "open", "late"].includes(saved.sort) ? saved.sort : "az"};
   const WORDS = JSON.parse(view.dataset.words || "{}");
   const ago = d => d === 0 ? "today" : d === 1 ? "yesterday" : d < 60 ? d + " days ago" : d < 730 ? Math.round(d / 30.44) + " months ago" : "over 2 years ago";
   /* overdue, then due soon, then lapsed, then on track, then no orders; inside each, the
@@ -20,6 +20,7 @@
   const byNeed = (a, b) => (a.rank == null ? 9 : a.rank) - (b.rank == null ? 9 : b.rank) || (a.days || 0) - (b.days || 0) || a.name.localeCompare(b.name);
   /* what the customer owes in all (QuickBooks' balance) and the part of it on invoices
      past their due date; nothing when the customer owes nothing */
+  const isOpen = c => c.open > 0 || c.bal > 0.004 || c.late > 0.004;
   function owes(c) {
     if (!(c.bal > 0.004)) return c.bal < -0.004 ? '<br><span class="meta">Credit ' + money(-c.bal) + "</span>" : "";
     return '<br><span class="meta">Owes ' + money(c.bal) + "</span>" + (c.late > 0.004 ? ' <span class="late">' + money(c.late) + " past due</span>" : "");
@@ -29,16 +30,22 @@
   }
 
   function html() {
-    const list = C.filter(c => wordsMatch(c.hay, S.q));
+    /* "Open" and "Past Due" (the owner, 2026-12-15) are filters: Open lists only the
+       customers with an open invoice (the past-due ones included), Past Due only those
+       with something past due. "A to Z" and "Needs attention first" list everyone. */
+    const pick = S.sort === "open" ? isOpen : S.sort === "late" ? c => c.late > 0.004 : () => true;
+    const list = C.filter(c => pick(c) && wordsMatch(c.hay, S.q));
     if (S.sort === "due") list.sort(byNeed);
-    /* the most past due first; then the rest by what they owe, then by name */
+    /* Open: who owes the most first. Past Due: the most past due first. */
+    if (S.sort === "open") list.sort((a, b) => (b.bal || 0) - (a.bal || 0) || a.name.localeCompare(b.name));
     if (S.sort === "late") list.sort((a, b) => (b.late || 0) - (a.late || 0) || (b.bal || 0) - (a.bal || 0) || a.name.localeCompare(b.name));
     let h = '<div class="srow"><input class="inp" id="cq" type="search" placeholder="Search customers by name or city" value="' + esc(S.q) + '" aria-label="Search customers" enterkeyhint="search"></div>' +
       '<div class="count"><span class="meta">' + list.length + " of " + C.length + ' customers</span><span class="chips" role="group" aria-label="Order of the list">' +
-      [["az", "A to Z"], ["due", "Needs attention first"], ["late", "Past Due"]].map(k => '<button class="chip" type="button" data-sort="' + k[0] + '" aria-pressed="' + (S.sort === k[0]) + '">' + k[1] + "</button>").join("") + "</span></div>";
+      [["az", "A to Z"], ["due", "Needs attention first"], ["open", "Open (" + C.filter(isOpen).length + ")"], ["late", "Past Due (" + C.filter(c => c.late > 0.004).length + ")"]].map(k => '<button class="chip" type="button" data-sort="' + k[0] + '" aria-pressed="' + (S.sort === k[0]) + '">' + k[1] + "</button>").join("") + "</span></div>";
     /* a salesman sees only the customers with their name in QuickBooks' SALESMAN field */
     if (!C.length && view.dataset.mine) return h + '<div class="empty"><b>No customers in this state are under your name.</b><br>A customer shows here when its SALESMAN field in QuickBooks is your name. Ask the office if one is missing.</div>';
     if (!C.length) return h + '<div class="empty"><b>No customers have been read yet.</b><br>They are read from QuickBooks every 30 minutes.</div>';
+    if (!list.length && !S.q) return h + '<div class="empty"><b>' + (S.sort === "late" ? "No customer has a past-due invoice." : "No customer has an open invoice.") + "</b></div>";
     if (!list.length) return h + '<div class="empty"><b>No customers match.</b><br>Check the spelling.</div>';
     return h + '<div class="list">' + list.map(c => '<a class="rowbtn" href="/customer/' + c.co + "/" + encodeURIComponent(c.id) + '"><b>' + esc(c.name) + '</b><span class="meta">' + esc([c.city, c.st].filter(Boolean).join(", ") || "No address in QuickBooks") + "</span>" + end(c) + "</a>").join("") + "</div>";
   }

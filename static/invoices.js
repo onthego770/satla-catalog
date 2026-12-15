@@ -1,9 +1,15 @@
-/* Customer page, the invoice list (the owner, 2026-12-14): "All / Open" on top, a
+/* Customer page, the invoice list (the owner, 2026-12-14): "All / Open" on top
+   (and "Past Due" since 2026-12-15: the open invoices whose due date has passed), a
    tick box beside each invoice, and one Download PDF and one Email for the ticked
    ones. The form works without this script; the script adds the All / Open switch,
    "Tick all listed", the count on the buttons and the limit. An invoice that the
    switch hides is unticked, so what is sent is always what is seen. */
 "use strict";
+/* the Refresh button: turn while QuickBooks is read, and no second press */
+document.querySelectorAll("form.fresh").forEach(f => f.addEventListener("submit", () => {
+  f.classList.add("busy");
+  setTimeout(() => { f.querySelector("button").disabled = true; }, 0);
+}));
 (function () {
   const form = document.getElementById("invform");
   if (!form) return;
@@ -26,9 +32,9 @@
     count.classList.toggle("late", n > MAX);
   }
   form.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () => {
-    const open = b.dataset.show === "open";
+    const want = b.dataset.show;      /* all, open, or late (open and past its due date) */
     form.querySelectorAll("[data-show]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-    rows.forEach(r => { r.hidden = open && r.dataset.open !== "1"; if (r.hidden) box(r).checked = false; });
+    rows.forEach(r => { r.hidden = (want === "open" && r.dataset.open !== "1") || (want === "late" && r.dataset.late !== "1"); if (r.hidden) box(r).checked = false; });
     update();
   }));
   all.addEventListener("change", () => { shown().forEach(r => { box(r).checked = all.checked; }); update(); });

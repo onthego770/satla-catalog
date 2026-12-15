@@ -260,6 +260,12 @@ def cmd_invoice_send(args):
     print(json.dumps(sent))
 
 
+def cmd_customer_refresh(args):
+    """Read one customer's balance and invoices from QuickBooks now and store
+    them (the Refresh button on the customer page). A read."""
+    print(json.dumps(_invoice_job(lambda live: live.refresh_customer(args.state.upper(), args.customer))))
+
+
 def cmd_store_list(_args):
     _store_list(force=True)
 
@@ -404,6 +410,9 @@ def main():
     ip.add_argument("invoice_ids", nargs="+", help="QuickBooks invoice Ids; several make one PDF")
     ip.add_argument("--customer", help="they must all be this QuickBooks customer's")
     ip.set_defaults(func=cmd_invoice_pdf)
+    cr = sub.add_parser("customer-refresh")
+    cr.add_argument("state"); cr.add_argument("customer", help="the QuickBooks customer Id")
+    cr.set_defaults(func=cmd_customer_refresh)
     isd = sub.add_parser("invoice-send")
     isd.add_argument("state")
     isd.add_argument("invoice_ids", nargs="+", help="QuickBooks invoice Ids; several go in one email")

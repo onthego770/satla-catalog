@@ -772,6 +772,7 @@ def customers():
                      "st": r["state"],
                      # what the customer owes in all, and the part of it past due
                      "bal": round(r["balance"] or 0, 2), "late": round(r["overdue"] or 0, 2),
+                     "open": r["open_n"] or 0,       # open invoices, for the "Open" button
                      **({"days": f["days"], "flag": f["status"],
                          "rank": insight.ATTENTION[f["status"]]} if f else {})})
     return render_template("customers.html", customers=rows, mine=_whose() is not None,
@@ -780,27 +781,44 @@ def customers():
                            sources=_qbo_sources((g.state,)))
 
 
+# How far back the customer page's invoice list can go: {?back= value: (the
+# words, the days for db.get_customer_invoices(); None = no limit)}. The first
+# is where the page starts.
+INVOICE_SPANS = {"120": ("120 days", db.INVOICE_DAYS), "365": ("12 months", 365),
+                 "730": ("2 years", 730), "all": ("Everything", None)}
+
+
 @app.route("/customer/<company>/<cid>")
 @login_required
 def customer(company, cid):
     _use_state(company)
     c = _customer(company, cid)
     today = _today()
-    listed = (today - timedelta(days=insight.RULES["window_days"])).isoformat()
-    # The invoice list (the owner, 2026-12-14: an "All / Open" button on top
-    # and "a checkbox next to each ... so that when he click's Email /
-    # download, it will email all the checked invoices"). Open invoices older
-    # than the twelve months are listed too, or "Open" would miss them.
-    rows = db.customer_invoices(g.db, company, cid, listed)
-    rows += db.customer_open_invoices(g.db, company, cid, listed)
+    # The invoice list, through the one call db.get_customer_invoices() (the
+    # owner, 2026-12-15): the last 120 days and every invoice still open,
+    # however old; "we could select further back" is the choice above the list
+    # (?back=), which starts at 120 days each time. All / Open / Past Due and
+    # the tick boxes work on what is listed (static/invoices.js).
+    back = request.args.get("back", "")
+    back = back if back in INVOICE_SPANS else next(iter(INVOICE_SPANS))
     invoices = [{"id": v["id"], "doc_number": v["doc_number"], "date": _day(v["txn_date"]),
                  "items": len(json.loads(v["lines"])), "total": v["total"],
-                 "open": (v["balance"] or 0) > 0.004, "balance": v["balance"] or 0}
-                for v in rows]
+                 "open": v["open"], "late": v["past_due"], "balance": v["balance"] or 0}
+                for v in db.get_customer_invoices(g.db, company, cid, days=INVOICE_SPANS[back][1],
+                                                  today=today.isoformat())]
     # The Email box starts with the address on the newest invoice that has one,
     # else the customer's; the person can type over it.
     bill = db.customer_bill_emails(g.db, company, cid)
     send_to = next((bill[v["id"]] for v in invoices if v["id"] in bill), "") or c["email"] or ""
+    # Beside "Balance owed": how many invoices are open and how old the oldest
+    # is, from the same list (every open invoice is in it, however old), so
+    # the count agrees with the list and with the balance after a Refresh.
+    unpaid = [_date(v["txn_date"]) for v in db.get_customer_invoices(
+        g.db, company, cid, open_only=True, today=today.isoformat())]
+    owed = {"open": len(unpaid), "oldest": max(0, (today - min(unpaid)).days) if unpaid else None}
+    fresh = session.pop("customer_fresh", None)    # the Refresh button was just pressed
+    if fresh != [company, cid]:
+        fresh = None
     sent = session.pop("invoices_sent", None)      # just emailed from this page
     if sent and (sent.get("company"), sent.get("cid")) != (company, cid):
         sent = None
@@ -810,9 +828,31 @@ def customer(company, cid):
                            brief=_brief(company, cid, today), words=insight.STATUS_WORDS,
                            no_spirits=db.no_spirits(c),
                            invoice_sent=sent, send_to=send_to, max_invoices=MAX_INVOICES,
+                           back=back, spans=INVOICE_SPANS, owed=owed, fresh=fresh,
                            rules=insight.RULES, today=today, orders=_takes_orders(company),
                            company_name=_state_name(company),
                            sources=_qbo_sources((company,)))
+
+
+@app.route("/customer/<company>/<cid>/refresh", methods=["POST"])
+@login_required
+def customer_refresh(company, cid):
+    """The Refresh button (the owner, 2026-12-15): read this customer's balance
+    and invoices from QuickBooks now, instead of waiting for the 30-minute
+    refresh. Like the invoice PDF, it runs as a separate short process
+    (`manage.py customer-refresh`); the page waits a few seconds for it."""
+    _use_state(company)
+    c = _customer(company, cid)
+    back = url_for("customer", company=company, cid=cid)
+    try:
+        _invoice_job(["customer-refresh", company, c["id"]])
+    except RuntimeError as e:
+        app.logger.error("customer refresh %s %s failed: %s", company, cid, e)
+        return render_template("message.html", title="Not refreshed", back=back, back_text=c["name"],
+                               message=f"QuickBooks could not be read just now: {e} "
+                                       "The page still shows the last copy."), 502
+    session["customer_fresh"] = [company, cid]
+    return redirect(back)
 
 
 def _invoice_of(company, iid):

@@ -55,7 +55,7 @@ existing library in ~/python/qbo_scripts.
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -165,6 +165,11 @@ CREATE TABLE IF NOT EXISTS qbo_invoice_history (
     last_seen   TEXT,               -- when a refresh last read it
     PRIMARY KEY (company, id)
 );
+-- for get_customer_invoices(): one customer's invoices, and the company's last read
+CREATE INDEX IF NOT EXISTS qbo_invoice_history_by_customer
+    ON qbo_invoice_history (company, customer_id, txn_date);
+CREATE INDEX IF NOT EXISTS qbo_invoice_history_by_read
+    ON qbo_invoice_history (company, last_seen);
 CREATE INDEX IF NOT EXISTS qbo_invoices_by_customer
     ON qbo_invoices (company, customer_id, txn_date);
 CREATE TABLE IF NOT EXISTS qbo_last_prices (
@@ -582,6 +587,48 @@ def replace_company(con, company, customers, invoices, last_prices):
               v["total"], v["balance"], json.dumps(v["lines"])) for v in invoices])
 
 
+def refresh_customer(con, company, cid, figures, invoices, since):
+    """Bring ONE customer up to date from a live read (the Refresh button on
+    the customer page; catalog_live.refresh_customer()), between two refreshes.
+    `figures`: balance, overdue, open_n, overdue_n, overdue_since for
+    qbo_customers. `invoices`: the customer's invoices as just read (the rows
+    read_company() makes, with customer and due_date); each is added or brought
+    up to date in the kept history and, when dated `since` or later, in
+    qbo_invoices. Nothing is taken out: an invoice deleted in QuickBooks goes
+    at the next full refresh.
+
+    A history row keeps the company's `last_seen` of the last FULL read, not
+    the time of this one: get_customer_invoices() lists what carries the
+    company's newest `last_seen`, so a newer stamp on one customer's rows would
+    hide every other customer's. `raw` is left as it is (NULL on a new invoice)
+    until the next full refresh, which reads the whole invoice."""
+    now = datetime.now().isoformat(timespec="seconds")
+    with con:
+        seen = con.execute("SELECT MAX(last_seen) FROM qbo_invoice_history WHERE company = ?",
+                           (company,)).fetchone()[0] or now
+        con.execute("UPDATE qbo_customers SET balance = ?, overdue = ?, open_n = ?, overdue_n = ?, "
+                    "overdue_since = ? WHERE company = ? AND id = ?",
+                    (figures["balance"], figures["overdue"], figures["open_n"], figures["overdue_n"],
+                     figures["overdue_since"], company, cid))
+        con.executemany(
+            "INSERT INTO qbo_invoice_history (company, id, doc_number, customer_id, customer, "
+            "txn_date, due_date, total, balance, lines, first_seen, last_seen) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT (company, id) DO UPDATE SET doc_number = excluded.doc_number, "
+            "customer_id = excluded.customer_id, customer = excluded.customer, "
+            "txn_date = excluded.txn_date, due_date = excluded.due_date, total = excluded.total, "
+            "balance = excluded.balance, lines = excluded.lines, last_seen = excluded.last_seen",
+            [(company, v["id"], v["doc_number"], v["customer_id"], v["customer"], v["txn_date"],
+              v["due_date"], v["total"], v["balance"], json.dumps(v["lines"]), now, seen)
+             for v in invoices])
+        con.executemany(
+            "INSERT OR REPLACE INTO qbo_invoices (company, id, doc_number, customer_id, txn_date, "
+            "total, balance, lines) VALUES (?,?,?,?,?,?,?,?)",
+            [(company, v["id"], v["doc_number"], v["customer_id"], v["txn_date"],
+              v["total"], v["balance"], json.dumps(v["lines"]))
+             for v in invoices if v["txn_date"] >= since])
+
+
 def keep_invoices(con, company, history):
     """Add one company's invoices to the kept history (qbo_invoice_history):
     a new invoice is added, one already there is brought up to date, and
@@ -668,16 +715,6 @@ def salesman_counts(con):
     return out
 
 
-def customer_invoices(con, company, cid, since=""):
-    """A customer's invoices, newest first; `since` ('YYYY-MM-DD') leaves out
-    the older ones (the table holds a little over two years; the customer page
-    lists twelve months)."""
-    return con.execute(
-        "SELECT * FROM qbo_invoices WHERE company = ? AND customer_id = ? AND txn_date >= ? "
-        "ORDER BY txn_date DESC, CAST(doc_number AS INTEGER) DESC",
-        (company, cid, since)).fetchall()
-
-
 def company_invoices(con, company):
     """Every stored invoice of one state's QuickBooks company, with its lines:
     what catalog_insight.book() is built from."""
@@ -696,8 +733,15 @@ def order_days(con, company):
 
 
 def invoice(con, company, iid):
+    """One invoice of a state. From the two years the site stores; an older one
+    (the customer page can list further back) from the kept history, as long
+    as the last read of the company still returned it."""
     return con.execute("SELECT * FROM qbo_invoices WHERE company = ? AND id = ?",
-                       (company, iid)).fetchone()
+                       (company, iid)).fetchone() or con.execute(
+        "SELECT company, id, doc_number, customer_id, txn_date, total, balance, lines "
+        "FROM qbo_invoice_history WHERE company = ? AND id = ? AND last_seen = "
+        "(SELECT MAX(last_seen) FROM qbo_invoice_history WHERE company = ?)",
+        (company, iid, company)).fetchone()
 
 
 def invoice_bill_email(con, company, iid):
@@ -708,14 +752,58 @@ def invoice_bill_email(con, company, iid):
     return (r[0] or "").strip() if r else ""
 
 
-def customer_open_invoices(con, company, cid, before):
-    """A customer's invoices that are still open and dated before `before`
-    ('YYYY-MM-DD'), newest first: the open ones too old for the customer
-    page's twelve-month list, which shows them all the same."""
-    return con.execute(
-        "SELECT * FROM qbo_invoices WHERE company = ? AND customer_id = ? AND txn_date < ? "
-        "AND balance > 0.004 ORDER BY txn_date DESC, CAST(doc_number AS INTEGER) DESC",
-        (company, cid, before)).fetchall()
+# How far back an invoice list goes unless told otherwise (the owner,
+# 2026-12-15: "all requests for invoices only go back 120 days unless the
+# invoice is still Open").
+INVOICE_DAYS = 120
+
+
+def invoice_status(balance, due_date, txn_date, today):
+    """(open, past due) for one invoice. THE rule, in one place for the site
+    (the library's twin is qbo.invoice_status()): OPEN = it still has a
+    balance; PAST DUE = open, and its QuickBooks due date is before `today`
+    ('YYYY-MM-DD'); an invoice with no due date is due on its own day."""
+    is_open = (balance or 0) > 0.004
+    return is_open, bool(is_open and (due_date or txn_date or today) < today)
+
+
+def get_customer_invoices(con, company, customer_id=None, open_only=False,
+                          past_due_only=False, days=INVOICE_DAYS, today=None):
+    """One state's invoices as the last refresh read them, newest first, each
+    a dict: company, id, doc_number, customer_id, customer, txn_date, due_date,
+    total, balance, lines (JSON text), `open` and `past_due`.
+
+    The owner's call (2026-12-15), the same as the library's
+    mc.get_customer_invoices() but from Catalog.db, so no page waits on
+    QuickBooks:
+      customer_id    None = every customer of the state.
+      open_only      only invoices with a balance (the past-due ones included).
+      past_due_only  only open invoices past their due date; wins when both are set.
+      days           how far back the invoice date may go (120); an OPEN invoice
+                     is returned however old. None = no limit.
+    It reads the kept history (every invoice, however old, with its due date),
+    and of it only what the LAST read of the company returned: an invoice
+    QuickBooks has since deleted stays in the history but is not listed.
+    It does not decide who may see a customer: the caller does (_customer())."""
+    today = today or date.today().isoformat()
+    sql = ("SELECT company, id, doc_number, customer_id, customer, txn_date, due_date, total, "
+           "balance, lines FROM qbo_invoice_history WHERE company = ? AND last_seen = "
+           "(SELECT MAX(last_seen) FROM qbo_invoice_history WHERE company = ?)")
+    args = [company, company]
+    if customer_id is not None:
+        sql += " AND customer_id = ?"
+        args.append(str(customer_id))
+    if open_only or past_due_only:
+        sql += " AND balance > 0.004"
+    elif days is not None:
+        sql += " AND (txn_date >= ? OR balance > 0.004)"
+        args.append((date.fromisoformat(today) - timedelta(days=int(days))).isoformat())
+    out = []
+    for r in con.execute(sql + " ORDER BY txn_date DESC, CAST(doc_number AS INTEGER) DESC", args):
+        is_open, late = invoice_status(r["balance"], r["due_date"], r["txn_date"], today)
+        if late or not past_due_only:
+            out.append({**dict(r), "open": is_open, "past_due": late})
+    return out
 
 
 def customer_bill_emails(con, company, cid):

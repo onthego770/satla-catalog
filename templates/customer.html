@@ -26,8 +26,18 @@
       <span class="meta">QuickBooks company: {{ company_name }} <span class="st">{{ c['company'] }}</span></span>
       {% if no_spirits %}<br><span class="tag out">NO SPIRITS</span> <span class="meta">No spirits license (QuickBooks): spirits are not suggested and cannot be ordered.</span>{% endif %}
     </div>
-    {% if orders %}<a class="btn pri" href="{{ url_for('order', company=c['company'], cid=c['id']) }}">New Order</a>{% endif %}
+    <div class="acts">
+      {# Refresh (the owner, 2026-12-15): this customer's balance and invoices from QuickBooks now #}
+      <form method="post" action="{{ url_for('customer_refresh', company=c['company'], cid=c['id']) }}" class="fresh">
+        <input type="hidden" name="csrf" value="{{ form_token() }}">
+        <button class="btn icon" type="submit" aria-label="Refresh from QuickBooks" title="Refresh: read this customer's balance and invoices from QuickBooks now">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+        </button>
+      </form>
+      {% if orders %}<a class="btn pri" href="{{ url_for('order', company=c['company'], cid=c['id']) }}">New Order</a>{% endif %}
+    </div>
   </div>
+  {% if fresh %}<p class="okbox" role="status">Balance and invoices read from QuickBooks just now.</p>{% endif %}
 
   {# What to sell: worked out from the QuickBooks invoices (catalog_insight.py) #}
   <div class="kpis">
@@ -44,7 +54,7 @@
     </div>
     <div class="box"><h3>Balance owed</h3><div class="big">{{ c['balance']|money }}</div>
       {% if (c['overdue'] or 0) > 0.004 %}<span class="late">Past due: {{ c['overdue']|money }}</span>{% elif (c['balance'] or 0) > 0.004 %}<span class="meta">Past due: {{ 0|money }}</span>{% endif %}
-      <span class="meta">{% if f.open %}{{ f.open }} open {{ 'invoice' if f.open == 1 else 'invoices' }}, {{ 'the oldest ' if f.open > 1 else '' }}{{ f.open_oldest }} days old{% else %}No open invoices{% endif %}</span>
+      <span class="meta">{% if owed.open %}{{ owed.open }} open {{ 'invoice' if owed.open == 1 else 'invoices' }}, {{ 'the oldest ' if owed.open > 1 else '' }}{{ owed.oldest }} days old{% else %}No open invoices{% endif %}</span>
     </div>
   </div>
 
@@ -115,27 +125,34 @@
       </div>
     </div>
     <div class="box">
-      <h3 id="invoices">Order history: QuickBooks invoices, last 12 months</h3>
+      <h3 id="invoices">Order history: QuickBooks invoices, {{ 'all of them' if back == 'all' else 'last ' ~ spans[back][0] ~ ' and any still open' }}</h3>
       {% if invoice_sent %}<p class="okbox" role="status">{{ 'Invoice' if invoice_sent.numbers|length == 1 else 'Invoices' }} {{ invoice_sent.numbers|join(', ') }} sent to {{ invoice_sent.to }}.</p>{% endif %}
+      {# how far back the list goes: a drop-down on the line of All / Open / Past Due (the owner, 2026-12-15) #}
+      {% macro goback() %}<select class="inp sm invback" aria-label="How far back to list" onchange="location.href = this.value">
+        {% for key, span in spans.items() %}<option value="{{ url_for('customer', company=c['company'], cid=c['id'], back=key) }}#invoices"{% if key == back %} selected{% endif %}>{{ span[0] }}</option>{% endfor %}
+      </select>{% endmacro %}
       {% if invoices %}
       {% set nopen = invoices|selectattr('open')|list|length %}
+      {% set nlate = invoices|selectattr('late')|list|length %}
       <form method="post" action="{{ url_for('customer_invoices', company=c['company'], cid=c['id']) }}" id="invform" data-max="{{ max_invoices }}">
         <input type="hidden" name="csrf" value="{{ form_token() }}">
         <div class="invbar">
           <div class="seg" role="group" aria-label="Which invoices to list">
             <button type="button" class="btn sm" data-show="all" aria-pressed="true">All ({{ invoices|length }})</button>
             <button type="button" class="btn sm" data-show="open" aria-pressed="false"{% if not nopen %} disabled{% endif %}>Open ({{ nopen }})</button>
+            <button type="button" class="btn sm" data-show="late" aria-pressed="false"{% if not nlate %} disabled{% endif %}>Past Due ({{ nlate }})</button>
           </div>
+          {{ goback() }}
           <label class="pickall"><input type="checkbox" id="invall"> Tick all listed</label>
         </div>
         <div class="list plain" id="invlist">
           {% for v in invoices %}
-          <div class="invrow" data-open="{{ 1 if v.open else 0 }}">
+          <div class="invrow" data-open="{{ 1 if v.open else 0 }}" data-late="{{ 1 if v.late else 0 }}">
             <input type="checkbox" name="iid" value="{{ v.id }}" aria-label="Invoice {{ v.doc_number }}">
             <a class="rowbtn" href="{{ url_for('invoice', company=c['company'], iid=v.id) }}">
               <b>Invoice {{ v.doc_number }}</b>
               <span class="meta">{{ v.date }} · {{ v['items'] }} {{ 'item' if v['items'] == 1 else 'items' }}</span>
-              <span class="end">{{ v.total|money }}<br><span class="{{ 'open' if v.open else 'paid' }} small">{% if v.open %}Open{% if (v.balance - v.total)|abs > 0.004 %} · {{ v.balance|money }} owed{% endif %}{% else %}Paid{% endif %}</span></span>
+              <span class="end">{{ v.total|money }}<br><span class="{{ 'open' if v.open else 'paid' }} small">{% if v.open %}{{ 'Past due' if v.late else 'Open' }}{% if (v.balance - v.total)|abs > 0.004 %} · {{ v.balance|money }} owed{% endif %}{% else %}Paid{% endif %}</span></span>
             </a>
           </div>
           {% endfor %}
@@ -151,7 +168,7 @@
         </div>
       </form>
       {% else %}
-      <p class="meta">No invoices in the last 12 months.</p>
+      <p class="meta">No invoices {{ 'at all' if back == 'all' else 'in the last ' ~ spans[back][0] }}, and none open. {{ goback() }}</p>
       {% endif %}
       {% if orders %}<p class="meta">Orders sent by email appear here after the office invoices them in QuickBooks.</p>{% endif %}
     </div>

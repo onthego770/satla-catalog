@@ -290,8 +290,15 @@ a.btn{text-decoration:none}
 .invpdf h3{margin:0}
 .invpdf .sends{margin:0;padding-left:18px}
 /* the customer page's invoice list: All / Open, a tick box per invoice, one Download and one Email */
+/* beside the buttons on a wide screen; on a phone it drops to the line of "Tick all listed" */
+.acts{display:flex;align-items:center;gap:8px;flex:none}
+.acts .fresh{display:flex}
+.btn.icon{padding:7px 9px;display:inline-flex;align-items:center}
+.fresh.busy svg{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.inp.sm.invback{width:auto;flex:none;padding:4px 6px;font-size:13px;margin-right:auto}
 .invbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
-.invbar .seg{display:flex;gap:6px}
+.invbar .seg{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .invbar .btn[aria-pressed="true"]{background:var(--ink);color:#fff}
 .pickall{display:flex;align-items:center;gap:6px;font-size:13px}
 .invrow{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}

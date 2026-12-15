@@ -159,23 +159,18 @@ def read_company(state, qb, skus):
         # has passed (an invoice with no due date is due on its own day). Every
         # invoice counts, however old, not only the ones kept below.
         owed, cid = _num(o["balance"]) or 0.0, str(o["customer_id"])
-        if owed > 0.004:
+        is_open, late = db.invoice_status(owed, o["due"], day, today)   # THE rule
+        if is_open:
             opened[cid] = opened.get(cid, 0) + 1
             due = o["due"] or day
-            if due < today:                 # [amount, invoices, the earliest due date]
+            if late:                        # [amount, invoices, the earliest due date]
                 was = overdue.get(cid, [0.0, 0, due])
                 overdue[cid] = [was[0] + owed, was[1] + 1, min(was[2], due)]
         for ln in o["lines"]:
             price = _num(ln["price"])
             if ln["sku"] in items and price and price > 0:
                 last_prices[(str(o["customer_id"]), ln["sku"])] = (price, day)
-        row = {
-            "id": str(o["id"]), "doc_number": o["docnumber"], "customer_id": str(o["customer_id"]),
-            "txn_date": day,
-            "total": _num(o["total"]) or 0.0, "balance": _num(o["balance"]) or 0.0,
-            "lines": [{"sku": ln["sku"], "name": ln["name"], "qty": _num(ln["qty"]),
-                       "price": _num(ln["price"]), "amount": _num(ln["amount"])}
-                      for ln in o["lines"]]}
+        row = _invoice_row(o)
         # The kept history: EVERY invoice, however old, each line with its SKU,
         # and the invoice exactly as QuickBooks gave it (db.keep_invoices()).
         history.append({**row, "customer": o["customer"], "due_date": o["due"],
@@ -191,6 +186,70 @@ def read_company(state, qb, skus):
         # due date of the one that has been past due the longest
         c["open_n"], c["overdue_n"], c["overdue_since"] = opened.get(str(c["id"]), 0), late[1], late[2]
     return items, customers, invoices, last_prices, history
+
+
+def _invoice_row(o):
+    """One of the library's build_orders() dicts as the site stores an invoice."""
+    return {"id": str(o["id"]), "doc_number": o["docnumber"], "customer_id": str(o["customer_id"]),
+            "txn_date": o["date"].strftime("%Y-%m-%d"),
+            "total": _num(o["total"]) or 0.0, "balance": _num(o["balance"]) or 0.0,
+            "lines": [{"sku": ln["sku"], "name": ln["name"], "qty": _num(ln["qty"]),
+                       "price": _num(ln["price"]), "amount": _num(ln["amount"])}
+                      for ln in o["lines"]]}
+
+
+def refresh_customer(state, cid):
+    """The Refresh button on the customer page (the owner, 2026-12-15): read
+    ONE customer's balance and invoices from QuickBooks now and store them, so
+    the page does not wait for the 30-minute refresh. Read-only on the
+    QuickBooks side. Run by `manage.py customer-refresh`, never inside the web
+    worker. Returns {'invoices': how many were read, 'balance', 'open_n',
+    'overdue'}.
+
+    The invoices are the library's mc.get_customer_invoices(): the last 120
+    days and every one still open. An invoice the site holds as open that is
+    not among them was paid since and is older than that: it is read by its
+    number, so it stops showing as open. What each customer last paid for a
+    product and the selling help are NOT touched: they follow the next full
+    refresh."""
+    mc = _library()
+    import qbo_mmk_salesorder as qbo
+    from pipeline_errors import PipelineError
+
+    cid = str(cid).strip()
+    if not cid.isdigit():
+        raise PipelineError(f"{cid!r} is not a QuickBooks customer Id.")
+    con = db.connect()
+    today = date.today().isoformat()
+    with qbo.qbo_client(mc.state_info(state)["qbo_config"]) as qb:
+        found = qbo.query_all(qb, "Customer", f"WHERE Id = '{cid}'")
+        if not found:
+            raise PipelineError("QuickBooks no longer lists this customer as active.")
+        orders = mc.get_customer_invoices(state, cid, qb=qb)
+        have = {str(o["id"]) for o in orders}
+        paid_since = {v["id"]: v["doc_number"] for v in
+                      db.get_customer_invoices(con, state, cid, open_only=True)
+                      if v["id"] not in have and v["doc_number"]}
+        if paid_since:
+            more = [v for v in qbo.fetch_invoices_by_numbers(qb, sorted(set(paid_since.values())))
+                    if str(v.Id) in paid_since]
+            orders += qbo.build_orders(more, "", qbo.fetch_item_skus(qb, more))
+    balance = float(found[0].get("Balance") or 0)
+    rows, late, opened = [], [0.0, 0, None], 0
+    for o in orders:
+        row = _invoice_row(o)
+        is_open, past = db.invoice_status(row["balance"], o["due"], row["txn_date"], today)
+        opened += is_open
+        if past:                            # as read_company(): amount, invoices, earliest due date
+            due = o["due"] or row["txn_date"]
+            late = [late[0] + row["balance"], late[1] + 1, min(late[2] or due, due)]
+        rows.append({**row, "customer": o["customer"], "due_date": o["due"]})
+    figures = {"balance": balance, "overdue": round(max(0.0, min(late[0], balance)), 2),
+               "open_n": opened, "overdue_n": late[1], "overdue_since": late[2]}
+    since = (date.today() - timedelta(days=HISTORY_DAYS)).strftime("%Y-%m-%d")
+    db.refresh_customer(con, state, cid, figures, rows, since)
+    con.close()
+    return {"invoices": len(rows), "balance": balance, "open_n": opened, "overdue": figures["overdue"]}
 
 
 def save_states(con):

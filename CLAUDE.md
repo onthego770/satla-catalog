@@ -54,6 +54,7 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 
 ## Rules of the site
 - Salesmen see only the customers whose SALESMAN field in QuickBooks equals their login's name; admins (Dovid, Yoel) see all. All customer pages go through `_customer()`.
+- "View as" (admins): `g.user` is whose site is shown, `g.real` is who signed in. What a page shows or allows follows `g.user`; an email or a record carries `g.real`.
 - Labels: Mevushal, Organic and OUT only. No "Kosher" or "Kosher for Passover" label; Kosher for Passover is a menu entry and a filter. A name holding "(M)" or "Mevushal" is Mevushal.
 - Every wine is Kosher for Passover Yes; other products only when the data says Yes. A new item's Organic is No unless a source says Yes.
 - Country filter only, no region filter.
@@ -90,8 +91,7 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - Matching the Meat QuickBooks items to the MEAT tab items (what selling help, previous prices and ordering for meat wait on).
 - Orders for meat; Meat customers and prices for salesmen.
 - A proposed Yes / No for the Florida customers whose SPIRITS is blank.
-- Which salesman's sales the dashboard box shows, as a choice for admins.
 - Visit notes; a customer statement.
-- No photo yet: `I-SR04-R`, `I-SR08-R`, `I-EY16R-20`, `I-TT02R-21`, `EI-I-E01`.
+- No photo yet: `I-SR04-R`, `I-SR08-R`, `I-EY16R-20`, `I-TT02R-21` (checked 2026-12-16), and 23 of the GEN7 meat items.
 - The grape / ABV research list (`exports/wines-grape-abv-proposal-2026-11-18.csv`) waits for his answer.
 - He is weighing a move from QuickBooks to BooksGPT; not decided, nothing connected.

@@ -14,13 +14,14 @@
         <div class="fig"><h3>Past due</h3><b{% if board.late > 0 %} class="stop"{% endif %}>{{ board.late|money }}</b>
           <span class="meta">{% if board.late_n %}{{ board.late_n }} {{ 'invoice' if board.late_n == 1 else 'invoices' }} · {{ board.late_customers }} {{ 'customer' if board.late_customers == 1 else 'customers' }}{% if board.late_since %} · since {{ board.late_since.strftime('%b %-d, %Y') }}{% endif %}{% else %}No past-due invoices{% endif %}</span></div>
       </div>
-      {# Sales to the signed-in person's customers; drawn by static/customers.js from the figures below #}
-      <div class="box sales"><div class="saleshead"><h3>Sales · {{ board.sales_who }}</h3>
-          <select class="inp" id="salespan" aria-label="Sales period"><option value="month">This month</option><option value="ytd">Year to date</option></select></div>
+      {# Sales to the signed-in person's customers; an admin chooses whose (the owner, 2026-12-16). Drawn by static/customers.js from the figures below #}
+      <div class="box sales"><div class="saleshead"><h3>Sales{% if board.sales_who|length == 1 %} · {{ board.sales_who[0][1] }}{% endif %}</h3>
+          <span class="picks">{% if board.sales_who|length > 1 %}<select class="inp" id="saleswho" aria-label="Whose sales">{% for k, n in board.sales_who %}<option value="{{ k }}"{% if k == board.sales_start %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>{% endif %}
+          <select class="inp" id="salespan" aria-label="Sales period"><option value="month">This month</option><option value="ytd">Year to date</option></select></span></div>
         <div id="sales"></div>
       </div>
     </div>
-    <script id="sdata" type="application/json">{{ board.sales|tojson }}</script>
+    <script id="sdata" type="application/json" data-start="{{ board.sales_start }}">{{ board.sales|tojson }}</script>
     {% if board.asks %}
     <div class="box"><h3>Top {{ board.asks|length }} sales opportunities</h3>
       <div class="list">

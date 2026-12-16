@@ -25,12 +25,29 @@
       </form>
       {% elif g.state %}<span class="st" title="{{ g.states[g.state]['name'] }}">{{ g.state }}</span>
       {% endif %}
+      {# "View as" (admins): the whole site as another login would get it; view_as() in catalog_web.py #}
+      {% set others = view_as_choices() %}
+      {% if others and g.real['id'] == g.user['id'] %}
+      <form class="viewas" method="post" action="{{ url_for('view_as') }}">
+        <input type="hidden" name="csrf" value="{{ form_token() }}">
+        <select class="inp" name="uid" data-submit aria-label="View the site as another login"><option value="">View as…</option>{% for u in others %}<option value="{{ u['id'] }}">{{ u['name'] }}</option>{% endfor %}</select>
+        <noscript><button class="link" type="submit">Go</button></noscript>
+      </form>
+      {% endif %}
       <form class="who" method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf" value="{{ form_token() }}">
-        <span>{{ g.user['name'] }}</span>
+        <span>{{ g.real['name'] }}</span>
         <button class="link" type="submit">Sign out</button>
       </form>
     </div>
+    {% if g.real['id'] != g.user['id'] %}
+    <form class="asbar" method="post" action="{{ url_for('view_as') }}">
+      <input type="hidden" name="csrf" value="{{ form_token() }}">
+      <span>Viewing as <b>{{ g.user['name'] }}</b></span>
+      {% if others|length > 1 %}<select class="inp" name="uid" data-submit aria-label="View as another login">{% for u in others %}<option value="{{ u['id'] }}"{% if u['id'] == g.user['id'] %} selected{% endif %}>{{ u['name'] }}</option>{% endfor %}</select>{% endif %}
+      <button class="btn" type="submit" name="back" value="1">Back to {{ g.real['name'] }}</button>
+    </form>
+    {% endif %}
     <nav class="tabs" aria-label="Sections">
       <a href="{{ url_for('catalog') }}"{% if section not in ('customers', 'admin') %} aria-current="page"{% endif %}>Catalog</a>
       {% if g.state and has_customers(g.state) %}<a href="{{ url_for('customers') }}"{% if section == 'customers' %} aria-current="page"{% endif %}>Customers</a>{% endif %}

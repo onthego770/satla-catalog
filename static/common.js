@@ -23,3 +23,6 @@ document.querySelectorAll("time[datetime]").forEach(t => {
   const d = new Date(t.getAttribute("datetime"));
   if (!isNaN(d)) t.textContent = d.toLocaleString("en-US", {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
 });
+
+/* A drop-down marked data-submit sends its form when changed (the header's "View as") */
+document.addEventListener("change", e => { if (e.target.matches && e.target.matches("select[data-submit]")) e.target.form.submit(); });

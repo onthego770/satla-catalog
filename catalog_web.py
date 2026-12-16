@@ -44,7 +44,7 @@ import catalog_insight as insight
 import catalog_items as items
 import catalog_pricelist as pricelist
 import catalog_source as source
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 CONFIG_PATH = db.ROOT.parent / "config" / "catalog_config.json"
 PHOTO_DIR = db.ROOT / "photos"
@@ -110,13 +110,23 @@ def _throttled(ip):
 @app.before_request
 def _open_db():
     g.db = db.connect()
-    g.user = None
+    g.user = g.real = None
     g.states, g.allowed, g.state = {}, [], None
     uid = session.get("uid")
     if uid:
         user = db.user_by_id(g.db, uid)
         if user and user["active"]:
-            g.user = user
+            # g.real: the person who signed in. g.user: whose site is shown,
+            # which is another login while an admin has "View as" on (the
+            # owner, 2026-12-16; see view_as()). Everything a page shows or
+            # allows follows g.user; an email or a record carries g.real.
+            g.user = g.real = user
+            if session.get("view_as"):
+                other = db.user_by_id(g.db, session["view_as"]) if user["is_admin"] else None
+                if other and other["active"] and not other["is_admin"]:
+                    g.user = user = other
+                else:
+                    session.pop("view_as")
             # g.states: every state the site knows. g.allowed: the ones this
             # login may use. g.state: the one the switch is on.
             g.states = db.states(g.db)
@@ -238,7 +248,8 @@ def _asset_version():
     def asset(name):
         path = db.ROOT / "static" / name
         return url_for("static", filename=name, v=int(path.stat().st_mtime))
-    return {"asset": asset, "form_token": _form_token, "has_customers": _has_customers}
+    return {"asset": asset, "form_token": _form_token, "has_customers": _has_customers,
+            "view_as_choices": _view_as_choices}
 
 
 @app.after_request
@@ -293,6 +304,34 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+def _view_as_choices():
+    """The logins an admin can view the site as: the active ones that are not
+    admins (an admin's site is the same as the viewer's own). [] for anyone
+    who is not an admin."""
+    if g.real is None or not g.real["is_admin"]:
+        return []
+    return [u for u in db.users(g.db) if u["active"] and not u["is_admin"]]
+
+
+@app.route("/view-as", methods=["POST"])
+def view_as():
+    """An admin's "View as" (the owner, 2026-12-16: "mimic the whole login for
+    the sales person ... Yoel is having to log into Henry's account to see what
+    he sees"): from here on every page is the one that login would get (their
+    states, their customers, no Admin tab) until "Back to me". Only what is
+    SHOWN changes: an order or invoice email sent meanwhile still carries the
+    admin's own name and address (g.real)."""
+    if g.real is None or not g.real["is_admin"]:
+        abort(404)
+    uid = request.form.get("uid") or ""
+    if not request.form.get("back") and any(str(u["id"]) == uid for u in _view_as_choices()):
+        session["view_as"] = int(uid)
+    else:
+        session.pop("view_as", None)
+    back = urlsplit(request.referrer or "").path
+    return redirect(back if back in (url_for("catalog"), url_for("customers")) else url_for("catalog"))
 
 
 @app.route("/state", methods=["POST"])
@@ -758,8 +797,23 @@ def customers():
     # Sales (the owner, 2026-12-15: "Sales = only the current login
     # (salesman)"): the customers under the signed-in person's own name, also
     # for an admin. An admin with no customer under their name in this state
-    # gets the sales to everyone they see.
-    own = seen if _whose() is not None else db.customers(g.db, g.state, g.user["name"])
+    # starts on the sales to everyone they see. An admin also gets a choice of
+    # whose sales the box shows (the owner, 2026-12-16): everyone, or any one
+    # salesman named on this state's customers.
+    orders, me = _book(g.state)["orders"], db.salesman_key(g.user["name"])
+    logins = {db.salesman_key(u["name"]): u["name"] for u in db.users(g.db)}
+    people = {}                      # salesman as compared -> [name shown, customer ids]
+    for r in seen:                   # shown as the login spells it, else as QuickBooks does
+        key = db.salesman_key(r["salesman"])
+        if key:
+            people.setdefault(key, [logins.get(key) or " ".join(r["salesman"].split()), []])[1].append(r["id"])
+    if _whose() is not None:         # a salesman: their own customers, no choice
+        who, start = [("me", g.user["name"], [r["id"] for r in seen])], "me"
+    else:
+        who = [("", "All salesmen", [r["id"] for r in seen])] + sorted(
+            ((k, v[0], v[1]) for k, v in people.items()), key=lambda w: w[1].casefold())
+        start = me if me in people else ""
+    sales = {k: insight.sales(orders, ids, _today()) for k, _n, ids in who}
     # "Total open": what is still unpaid on the open invoices of these customers
     still_open = [v for v in db.get_customer_invoices(g.db, g.state, open_only=True)
                   if v["customer_id"] in names]
@@ -767,8 +821,7 @@ def customers():
         "due": sum(r["balance"] for r in owing), "due_customers": len(owing),
         "open": sum(v["balance"] or 0 for v in still_open), "open_n": len(still_open),
         "open_customers": len({v["customer_id"] for v in still_open}),
-        "sales": insight.sales(_book(g.state)["orders"], [r["id"] for r in own or seen], _today()),
-        "sales_who": g.user["name"] if own else "all salesmen",
+        "sales": sales, "sales_who": [(k, n) for k, n, _i in who], "sales_start": start,
         "late": sum(r["overdue"] for r in late), "late_customers": len(late),
         "late_n": sum(r["overdue_n"] or 0 for r in late),
         "late_since": _date(min(r["overdue_since"] for r in late if r["overdue_since"]))
@@ -976,13 +1029,13 @@ def invoice_send(company, iid):
         return _invoice_page(company, iid, problem="Type the email address to send it to.", typed=typed)
     try:
         sent = _invoice_job(["invoice-send", company, v["id"], "--to=" + typed,
-                             "--reply-to=" + g.user["email"], "--signed=" + g.user["name"],
+                             "--reply-to=" + g.real["email"], "--signed=" + g.real["name"],
                              "--customer=" + v["customer_id"]])
     except RuntimeError as e:
         app.logger.error("invoice send %s %s failed: %s", company, iid, e)
         return _invoice_page(company, iid, problem=str(e), typed=typed)
     db.record_invoice_send(g.db, company, v["id"], v["doc_number"], v["customer_id"],
-                           sent["to"], g.user, sent.get("message_id"))
+                           sent["to"], g.real, sent.get("message_id"))
     return redirect(url_for("invoice", company=company, iid=iid, sent=1))
 
 
@@ -1033,14 +1086,14 @@ def customer_invoices(company, cid):
         return failed("Type the email address to send to.")
     try:
         sent = _invoice_job(["invoice-send", company, "--to=" + typed,
-                             "--reply-to=" + g.user["email"], "--signed=" + g.user["name"],
+                             "--reply-to=" + g.real["email"], "--signed=" + g.real["name"],
                              "--customer=" + c["id"], *[v["id"] for v in ids]], timeout=wait)
     except RuntimeError as e:
         app.logger.error("invoices send %s %s failed: %s", company, cid, e)
         return failed(str(e))
     for v in ids:
         db.record_invoice_send(g.db, company, v["id"], v["doc_number"], v["customer_id"],
-                               sent["to"], g.user, sent.get("message_id"))
+                               sent["to"], g.real, sent.get("message_id"))
     session["invoices_sent"] = {"cid": cid, "company": company, "to": ", ".join(sent["to"]),
                                 "numbers": [v["doc_number"] for v in ids]}
     return redirect(back + "#invoices")
@@ -1117,7 +1170,7 @@ def order(company, cid):
                 "lines": [{"sku": ln["sku"], "name": ln["name"], "qty": ln["qty"]}
                           for ln in json.loads(v["lines"])]}
     info = {"co": company, "id": cid, "name": c["name"], "state": _state_name(company),
-            "to": _order_to(company), "me": g.user["email"], "copy": copy,
+            "to": _order_to(company), "me": g.real["email"], "copy": copy,
             "nospirits": db.no_spirits(c),
             "back": url_for("customer", company=company, cid=cid),
             "send": url_for("order_send", company=company, cid=cid),
@@ -1170,7 +1223,7 @@ def _order_email(c, company, lines, note):
             f"   {_cases(ln['cases'])} {'case' if ln['cases'] == 1 else 'cases'} @ "
             f"{money(ln['price'])} per case ({ln['src']}) = {money(ln['total'])}" for ln in lines]
     body = (f"Customer: {c['name']} ({_state_name(company)})\n"
-            f"Salesman: {g.user['name']} <{g.user['email']}>\n\n" + "\n".join(rows) +
+            f"Salesman: {g.real['name']} <{g.real['email']}>\n\n" + "\n".join(rows) +
             f"\n\nOrder total: {money(sum(ln['total'] for ln in lines))}\n"
             f"Note: {note or 'none'}\n")
     return subject, body
@@ -1194,8 +1247,8 @@ def _send_order_email(to, subject, body):
     import mail_send                               # stdlib only; no QuickBooks, no MMK
     from pipeline_errors import PipelineError
     try:
-        mail_send.send_mail(to, subject, body, cc=g.user["email"],
-                            reply_to=g.user["email"], from_name="Satla Catalog orders")
+        mail_send.send_mail(to, subject, body, cc=g.real["email"],
+                            reply_to=g.real["email"], from_name="Satla Catalog orders")
     except PipelineError as e:
         return str(e)
     return None
@@ -1209,7 +1262,7 @@ def order_send(company, cid):
         abort(404)
     c = _customer(company, cid)
     back = url_for("order", company=company, cid=cid)
-    ctx = {"c": c, "back": back, "to": _order_to(company), "cc": g.user["email"],
+    ctx = {"c": c, "back": back, "to": _order_to(company), "cc": g.real["email"],
            "customer_url": url_for("customer", company=company, cid=cid),
            "draft_key": f"satla.order.v1.{company}.{cid}"}
     try:

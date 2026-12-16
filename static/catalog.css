@@ -35,6 +35,13 @@ p{margin:0}
 .brand{font:800 17px/1 var(--display);font-stretch:80%;letter-spacing:.02em;text-transform:uppercase;text-decoration:none}
 .who{font-size:12px;color:var(--mute);display:flex;gap:8px;align-items:center;margin:0}
 .link{border:0;background:none;padding:0;text-decoration:underline;text-underline-offset:2px;color:var(--ink)}
+/* "View as" for admins: the choice in the header, and the bar shown while it is on */
+.viewas{margin:0 0 0 auto}
+.viewas select{width:auto;max-width:9em;padding:2px 4px;font-size:12px}
+@media (max-width:520px){.viewas~.who span{display:none}.viewas select{max-width:6.6em}.who{white-space:nowrap}}
+.asbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 10px;margin:0;padding:6px 14px;background:var(--stop);color:#fff;font-size:13.5px}
+.asbar select{width:auto;padding:2px 4px;font-size:13px}
+.asbar .btn{padding:3px 10px;font-size:13px;background:#fff;color:var(--ink);border-color:#fff}
 .tabs{display:flex;gap:2px;padding:0 10px;align-items:center}
 .tabs a{padding:8px 10px 7px;font-weight:600;font-size:14px;border-bottom:3px solid transparent;color:var(--mute);text-decoration:none}
 .tabs a[aria-current="page"]{border-color:var(--ink);color:var(--ink)}
@@ -285,7 +292,8 @@ a.btn{text-decoration:none}
 .owed .fig b.stop,.sales .dn{color:var(--stop)}
 .owed .fig .meta{grid-column:1/-1}
 .saleshead{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.saleshead select{width:auto;padding:3px 6px;font-size:13.5px}
+.saleshead select{width:auto;max-width:11.5em;padding:3px 6px;font-size:13.5px}
+.saleshead .picks{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 .sales .cmp{font-size:13.5px;color:var(--mute)}
 .sales .cmp b{font-weight:600}
 .sales .up{color:var(--go)}

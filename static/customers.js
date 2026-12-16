@@ -69,8 +69,11 @@
      the same month last year), the year as a pair of bars for each month. */
   const sbox = document.getElementById("sales"), pick = document.getElementById("salespan");
   if (!sbox) return;
-  const D = JSON.parse(document.getElementById("sdata").textContent);
-  const SKEY = "satla.sales.span";
+  /* ALL holds the figures for each choice of "whose": one for a salesman; for an
+     admin everyone and each salesman (the owner, 2026-12-16), picked in #saleswho */
+  const sdata = document.getElementById("sdata"), ALL = JSON.parse(sdata.textContent), whose = document.getElementById("saleswho");
+  let D = ALL[sdata.dataset.start];
+  const SKEY = "satla.sales.span", WKEY = "satla.sales.who";
   const short = n => n >= 999500 ? "$" + (n / 1e6).toFixed(1) + "M" : n >= 1000 ? "$" + Math.round(n / 1000) + "k" : "$" + Math.round(n);
   const W = 320, H = 120, L = 34, R = 6, T = 8, B = 16;   /* the drawing and its margins */
   function versus(c, words) {
@@ -112,5 +115,10 @@
   function drawSales() { sbox.innerHTML = pick.value === "ytd" ? ytd() : month(); }
   if (load(SKEY) === "ytd") pick.value = "ytd";
   pick.addEventListener("change", () => { save(SKEY, pick.value); drawSales(); });
+  if (whose) {
+    const w = load(WKEY);
+    if (w != null && ALL[w]) { whose.value = w; D = ALL[w]; }
+    whose.addEventListener("change", () => { save(WKEY, whose.value); D = ALL[whose.value]; drawSales(); });
+  }
   drawSales();
 })();

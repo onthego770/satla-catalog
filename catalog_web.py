@@ -755,9 +755,20 @@ def customers():
     owing = [r for r in seen if (r["balance"] or 0) > 0.004]
     late = [r for r in seen if (r["overdue"] or 0) > 0.004]
     names = {r["id"]: r for r in seen}
+    # Sales (the owner, 2026-12-15: "Sales = only the current login
+    # (salesman)"): the customers under the signed-in person's own name, also
+    # for an admin. An admin with no customer under their name in this state
+    # gets the sales to everyone they see.
+    own = seen if _whose() is not None else db.customers(g.db, g.state, g.user["name"])
+    # "Total open": what is still unpaid on the open invoices of these customers
+    still_open = [v for v in db.get_customer_invoices(g.db, g.state, open_only=True)
+                  if v["customer_id"] in names]
     board = {
         "due": sum(r["balance"] for r in owing), "due_customers": len(owing),
-        "open_n": sum(r["open_n"] or 0 for r in owing),
+        "open": sum(v["balance"] or 0 for v in still_open), "open_n": len(still_open),
+        "open_customers": len({v["customer_id"] for v in still_open}),
+        "sales": insight.sales(_book(g.state)["orders"], [r["id"] for r in own or seen], _today()),
+        "sales_who": g.user["name"] if own else "all salesmen",
         "late": sum(r["overdue"] for r in late), "late_customers": len(late),
         "late_n": sum(r["overdue_n"] or 0 for r in late),
         "late_since": _date(min(r["overdue_since"] for r in late if r["overdue_since"]))

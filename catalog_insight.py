@@ -19,6 +19,7 @@ Words used here and on the pages:
   status    where a product (or the customer as a whole) stands against its
             rhythm today: see status().
 """
+import calendar
 import json
 from datetime import date, timedelta
 from statistics import median
@@ -195,6 +196,83 @@ def opportunities(orders, ids, today):
     return out[:RULES["opportunities"]]
 
 
+def _year_ago(day):
+    """The same day a year earlier (Feb 29 gives Feb 28)."""
+    try:
+        return day.replace(year=day.year - 1)
+    except ValueError:
+        return day.replace(year=day.year - 1, day=28)
+
+
+def _change(now, before):
+    """How much `now` is above or below `before`, in whole percent; None when
+    there is nothing to compare with."""
+    return round((now - before) / before * 100) if before > 0 else None
+
+
+def sales(orders, ids, today):
+    """Sales to the customers `ids`, for the Sales box above the customers list
+    (the owner, 2026-12-15: "Sales for this user ... start with Sale this
+    month, but have a ddlb that allows for Sales YTD ... comparisons to the
+    same period last YTD or last month", a pace chart for the month and "a bar
+    chart / month" for the year).
+
+    A sale is an invoice's total on the invoice's day: what was invoiced, not
+    what was collected (credit memos are not read). Every comparison is over
+    the SAME DAYS: the month so far against the first days of last month and
+    of the same month last year; the year so far against last year to the same
+    day. `orders` is book()['orders'].
+
+      month  {label, days, now,
+              last / year: {label, same, full, change},   # same = the same days
+              pace: {now, last, year}}   # running totals, one figure per day of
+                                         # the month; `now` stops at today
+      ytd    {year, now, before, change, upto (this month's number),
+              months: [{label, now, before}] for the twelve months}"""
+    by_day = {}
+    for cid in ids:
+        for d, t, _b, _n in orders.get(cid, ()):
+            by_day[d] = by_day.get(d, 0.0) + t
+
+    def running(year, month, upto=None):
+        total, out = 0.0, []
+        for n in range(1, (upto or calendar.monthrange(year, month)[1]) + 1):
+            total += by_day.get(date(year, month, n), 0.0)
+            out.append(round(total, 2))
+        return out
+
+    now = running(today.year, today.month, today.day)
+
+    def against(year, month, label):
+        run = running(year, month)
+        same = run[min(today.day, len(run)) - 1]
+        return {"label": label, "same": same, "full": run[-1],
+                "change": _change(now[-1], same), "run": run}
+
+    before = (today.replace(day=1) - timedelta(days=1))
+    last = against(before.year, before.month, before.strftime("%B"))
+    year = against(today.year - 1, today.month, today.strftime("%B ") + str(today.year - 1))
+    pace = {"now": now, "last": last.pop("run"), "year": year.pop("run")}
+
+    year_ago = _year_ago(today)
+    months = []
+    for m in range(1, 13):
+        months.append({
+            "label": calendar.month_abbr[m],
+            "now": round(sum(t for d, t in by_day.items()
+                             if (d.year, d.month) == (today.year, m) and d <= today), 2),
+            "before": round(sum(t for d, t in by_day.items()
+                                if (d.year, d.month) == (today.year - 1, m)), 2)})
+    ytd = sum(m["now"] for m in months)
+    ytd_before = sum(t for d, t in by_day.items() if d.year == today.year - 1 and d <= year_ago)
+    return {
+        "month": {"label": today.strftime("%B"), "days": today.day, "now": now[-1],
+                  "last": last, "year": year, "pace": pace},
+        "ytd": {"year": today.year, "now": round(ytd, 2), "before": round(ytd_before, 2),
+                "change": _change(ytd, ytd_before), "upto": today.month, "months": months},
+    }
+
+
 def brief(bk, cid, products, today):
     """Everything the customer page shows about what to sell to one customer.
 
@@ -368,10 +446,7 @@ def brief(bk, cid, products, today):
            for m in ready if m["status"] in (OVERDUE, DUE)]
 
     # --- the four figures -----------------------------------------------------
-    try:
-        last_year = today.replace(year=today.year - 1)
-    except ValueError:                      # Feb 29
-        last_year = today.replace(year=today.year - 1, day=28)
+    last_year = _year_ago(today)
     ytd = sum(t for d, t, _b, _n in orders if d.year == today.year and d <= today)
     ytd_before = sum(t for d, t, _b, _n in orders if d.year == today.year - 1 and d <= last_year)
     unpaid = [(d, b) for d, _t, b, _n in orders if b > 0.004]
@@ -380,7 +455,7 @@ def brief(bk, cid, products, today):
         "last": order_days[-1] if order_days else None, "since": since, "cycle": my_cycle,
         "status": status(since, my_cycle) if since is not None else None,
         "ytd": ytd, "ytd_before": ytd_before,
-        "ytd_change": round((ytd - ytd_before) / ytd_before * 100) if ytd_before > 0 else None,
+        "ytd_change": _change(ytd, ytd_before),
         "active": active(mine), "peer_active": peer_active,
         "open": len(unpaid),
         "open_oldest": max(0, (today - min(d for d, _b in unpaid)).days) if unpaid else None,

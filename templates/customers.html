@@ -6,13 +6,21 @@
   {% if customers %}
   <div class="col board">
     <div class="kpis two">
-      <div class="box"><h3>Total due</h3><div class="big">{{ board.due|money }}</div>
-        <span class="meta">{{ board.open_n }} open {{ 'invoice' if board.open_n == 1 else 'invoices' }} · {{ board.due_customers }} {{ 'customer' if board.due_customers == 1 else 'customers' }}</span>
+      {# Money owed, in one box (the owner, 2026-12-15): Total due is QuickBooks' balances, Total open what is unpaid on the open invoices, Past due the part on invoices past their due date #}
+      <div class="box owed"><h3>Total due</h3><div class="big">{{ board.due|money }}</div>
+        <span class="meta">{{ board.due_customers }} {{ 'customer' if board.due_customers == 1 else 'customers' }}</span>
+        <div class="fig"><h3>Total open</h3><b>{{ board.open|money }}</b>
+          <span class="meta">{{ board.open_n }} {{ 'invoice' if board.open_n == 1 else 'invoices' }} · {{ board.open_customers }} {{ 'customer' if board.open_customers == 1 else 'customers' }}</span></div>
+        <div class="fig"><h3>Past due</h3><b{% if board.late > 0 %} class="stop"{% endif %}>{{ board.late|money }}</b>
+          <span class="meta">{% if board.late_n %}{{ board.late_n }} {{ 'invoice' if board.late_n == 1 else 'invoices' }} · {{ board.late_customers }} {{ 'customer' if board.late_customers == 1 else 'customers' }}{% if board.late_since %} · since {{ board.late_since.strftime('%b %-d, %Y') }}{% endif %}{% else %}No past-due invoices{% endif %}</span></div>
       </div>
-      <div class="box"><h3>Past due</h3><div class="big{% if board.late > 0 %} stop{% endif %}">{{ board.late|money }}</div>
-        <span class="meta">{% if board.late_n %}{{ board.late_n }} past-due {{ 'invoice' if board.late_n == 1 else 'invoices' }} · {{ board.late_customers }} {{ 'customer' if board.late_customers == 1 else 'customers' }}{% if board.late_since %} · since {{ board.late_since.strftime('%b %-d, %Y') }}{% endif %}{% else %}No past-due invoices{% endif %}</span>
+      {# Sales to the signed-in person's customers; drawn by static/customers.js from the figures below #}
+      <div class="box sales"><div class="saleshead"><h3>Sales · {{ board.sales_who }}</h3>
+          <select class="inp" id="salespan" aria-label="Sales period"><option value="month">This month</option><option value="ytd">Year to date</option></select></div>
+        <div id="sales"></div>
       </div>
     </div>
+    <script id="sdata" type="application/json">{{ board.sales|tojson }}</script>
     {% if board.asks %}
     <div class="box"><h3>Top {{ board.asks|length }} sales opportunities</h3>
       <div class="list">

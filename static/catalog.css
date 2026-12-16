@@ -276,6 +276,26 @@ a.btn{text-decoration:none}
 .board{margin-bottom:14px}
 .kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .big.stop{color:var(--stop)}
+/* the dashboard's two boxes: money owed (Total due, Total open, Past due) and Sales
+   (this month as a pace chart, the year as bars by month; drawn by customers.js) */
+.kpis.two{grid-template-columns:1fr}
+@media (min-width:700px){.kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.owed .fig{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;border-top:1px solid var(--line);padding-top:7px;margin-top:3px}
+.owed .fig b{font:700 18px/1.2 var(--display);font-variant-numeric:tabular-nums}
+.owed .fig b.stop,.sales .dn{color:var(--stop)}
+.owed .fig .meta{grid-column:1/-1}
+.saleshead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.saleshead select{width:auto;padding:3px 6px;font-size:13.5px}
+.sales .cmp{font-size:13.5px;color:var(--mute)}
+.sales .cmp b{font-weight:600}
+.sales .up{color:var(--go)}
+.sales svg{display:block;width:100%;height:auto;margin-top:4px}
+.sales svg text{font:10px var(--body);fill:var(--mute)}
+@media (min-width:700px){.sales svg text{font-size:7.5px}}
+.sales .key{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:12px;color:var(--mute)}
+.sales .key i{display:inline-block;width:16px;height:0;border-top:3px solid var(--ink);vertical-align:middle;margin-right:4px}
+.sales .key i.k-last{border-top-color:var(--line)}
+.sales .key i.k-year{border-top:2px dotted var(--mute)}
 .board .list .rowbtn:last-child{border-bottom:0}
 
 /* The catalog grouped (static/catalog.js, "Group by"): the two boxes, and the

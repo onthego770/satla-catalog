@@ -41,6 +41,8 @@ RULES = {
     "gap_min_peers": 2,       # ... and by at least two of them
     "top": 5,                 # best sellers that count as "top"
     "opportunities": 5,       # sales opportunities shown above the customers list
+    "inactive_days": 730,     # Inactive customer: owes nothing and no order for 2 years
+                              # (keep under the days of invoices the site stores)
     "asks": 3, "winbacks": 3, "gaps": 3, "new": 2,     # how many of each are shown
 }
 
@@ -161,6 +163,20 @@ def customer_flags(order_days, today):
         out[cid] = {"last": days[-1], "days": since, "cycle": cycle,
                     "status": status(since, cycle)}
     return out
+
+
+def inactive(balance, days_since, open_invoices=0):
+    """True for a customer the customers list files under "Inactive" (the
+    owner, 2026-12-17: "0 Balance, no order for at least 2 years";
+    "never-ordered = Inactive is fine").
+
+    `balance` is what the customer owes (a credit is a balance too, so it
+    keeps the customer active, as does an open invoice); `days_since` is how
+    long ago the last order was (customer_flags()['days']), None when the
+    customer has no stored order at all."""
+    if abs(balance or 0) > 0.004 or open_invoices:
+        return False
+    return days_since is None or days_since > RULES["inactive_days"]
 
 
 def opportunities(orders, ids, today):

@@ -204,9 +204,12 @@ td:not(:first-child){font-variant-numeric:tabular-nums}
 
 /* State switch in the header, and the state tick boxes on the Admin page */
 .states{display:inline-flex;flex:none;margin:0 auto 0 4px;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden}
-.states button{border:0;background:var(--sheet);padding:6px 12px;font:600 13px/1 var(--body);min-height:30px}
-.states button+button{border-left:1.5px solid var(--ink)}
-.states button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.states button,.seg button{border:0;background:var(--sheet);padding:6px 12px;font:600 13px/1 var(--body);min-height:30px}
+.states button+button,.seg button+button{border-left:1.5px solid var(--ink)}
+.states button[aria-pressed="true"],.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+/* the customers list's Active | Inactive switch: the look of the state switch */
+.seg{display:inline-flex;align-self:flex-start;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg button{padding:8px 14px}
 .appbar .r1>.st{margin:0 auto 0 4px}
 .pick{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:2px 16px}
 .pick legend{padding:0;font-size:13.5px;margin-bottom:2px}

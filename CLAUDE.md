@@ -54,6 +54,7 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 
 ## Rules of the site
 - Salesmen see only the customers whose SALESMAN field in QuickBooks equals their login's name; admins (Dovid, Yoel) see all. All customer pages go through `_customer()`.
+- Customers list: an Active | Inactive switch. Inactive = owes nothing (no balance, no credit, no open invoice) and no order for 2 years, never-ordered included (`insight.inactive()`, `RULES['inactive_days']`). Worked out on the site; nothing is marked in QuickBooks.
 - "View as" (admins): `g.user` is whose site is shown, `g.real` is who signed in. What a page shows or allows follows `g.user`; an email or a record carries `g.real`.
 - Labels: Mevushal, Organic and OUT only. No "Kosher" or "Kosher for Passover" label; Kosher for Passover is a menu entry and a filter. A name holding "(M)" or "Mevushal" is Mevushal.
 - Every wine is Kosher for Passover Yes; other products only when the data says Yes. A new item's Organic is No unless a source says Yes.

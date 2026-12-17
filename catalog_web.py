@@ -838,6 +838,10 @@ def customers():
                      # what the customer owes in all, and the part of it past due
                      "bal": round(r["balance"] or 0, 2), "late": round(r["overdue"] or 0, 2),
                      "open": r["open_n"] or 0,       # open invoices, for the "Open" button
+                     # the Active | Inactive switch (the owner, 2026-12-17)
+                     **({"off": 1} if insight.inactive(
+                         r["balance"], f["days"] if f else None,
+                         (r["open_n"] or 0) or (r["overdue"] or 0) > 0.004) else {}),
                      **({"days": f["days"], "flag": f["status"],
                          "rank": insight.ATTENTION[f["status"]]} if f else {})})
     return render_template("customers.html", customers=rows, mine=_whose() is not None,

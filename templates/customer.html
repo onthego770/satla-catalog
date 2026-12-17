@@ -5,11 +5,12 @@
 {% macro pill(s) %}{% if s %}<span class="tag s-{{ s }}">{{ words[s] }}</span>{% endif %}{% endmacro %}
 {% macro prod(x) %}{% if x.p.page is defined and not x.p.page %}{{ x.name }}{% else %}<a href="{{ url_for('product', sku=x.sku) }}">{{ x.name }}</a>{% endif %}{% if x.p.out %} <span class="tag out">OUT</span>{% endif %}{% endmacro %}
 {% macro brow(m) %}
-        <div class="brow">
-          <span class="rk">{{ m.rank }}</span>
+        {#- data-hay: every word the search box above the list looks through (static/invoices.js) #}
+        <div class="brow" data-hay="{{ [m.name, m.sku, m.p.get('brand'), m.p.get('grape'), m.p.get('country'), m.p.get('region'), m.p.get('cat'), m.p.get('size'), words[m.status] if m.status else '']|select|join(' ') }}">
+          <span class="rk">#{{ m.rank }}</span>
           {#- a state with no orders (a price list): QuickBooks' own quantities, which are not always cases #}
           {%- set u = ' cs' if orders else '' %}
-          <div>{{ prod(m) }}<br><span class="meta">{{ m.cases|cs }}{{ u }} · last {{ m.last|shortday }} ·
+          <div>{{ prod(m) }}<br><span class="meta">{% if not m.p.nosku %}{{ m.sku }} · {% endif %}{{ m.cases|cs }}{{ u }} · last {{ m.last|shortday }} ·
             {% if m.times > 1 %}usually {{ m.qty|cs }}{{ u }} every {{ m.cycle|span }}{% else %}{{ m.qty|cs }}{{ u }}, bought once{% endif %}
             {%- if m.p.prev %} · last paid {{ m.p.prev.p|money }}{% endif %}
             {%- if not orders %}{% elif m.p.barred %} · <b class="outnote">no spirits license</b>{% elif m.p.reg is none %} · cannot be ordered{% elif m.p.out %} · <b class="outnote">Out of stock</b>{% elif m.p.hand is not none %} · {{ m.p.hand }} cs on hand{% endif %}</span></div>
@@ -71,13 +72,19 @@
   {% endif %}
 
   {% if brief.bought %}
-  <div class="box">
+  {# rk2 / rk3 / rk4: room for the widest place number ("#129") #}
+  <div class="box rk{{ brief.bought|length|string|length + 1 }}">
     <h3>What they buy: last 12 months, {{ 'best seller first' if orders else 'largest quantity first' }}</h3>
+    {# the search box (the owner, 2026-12-17): only when the list is longer than what is shown at first #}
+    {% if brief.bought|length > 8 %}
+    <div class="srow bq"><input class="inp" id="bq" type="search" placeholder="Search name, brand, grape, country, item number" aria-label="Search what they buy" enterkeyhint="search" autocomplete="off"></div>
+    <div class="meta" id="bqnone" hidden>None of the {{ brief.bought|length }} products they buy match. Change the search.</div>
+    {% endif %}
     <div>
       {% for m in brief.bought[:8] %}{{ brow(m) }}{% endfor %}
     </div>
     {% if brief.bought|length > 8 %}
-    <details class="more"><summary>Show all {{ brief.bought|length }} products</summary>
+    <details class="more" id="bmore"><summary>Show all {{ brief.bought|length }} products</summary>
       <div>{% for m in brief.bought[8:] %}{{ brow(m) }}{% endfor %}</div>
     </details>
     {% endif %}

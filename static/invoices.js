@@ -51,3 +51,30 @@ document.querySelectorAll("form.fresh").forEach(f => f.addEventListener("submit"
   window.addEventListener("pageshow", update);
   update();
 })();
+
+/* "What they buy": a search box that narrows the list (the owner, 2026-12-17).
+   Each row carries its words in data-hay (name, item number, brand, grape,
+   country, region, category, size, status); every word typed must match, as on
+   the catalog. While something is typed the whole list is searched, the
+   products behind "Show all" included. */
+(function () {
+  const q = document.getElementById("bq");
+  if (!q) return;
+  const {norm, wordsMatch} = window.Satla;
+  const rows = [...q.closest(".box").querySelectorAll(".brow")];
+  const more = document.getElementById("bmore"), none = document.getElementById("bqnone");
+  rows.forEach(r => { r.hay = norm(r.dataset.hay); });
+  let wasOpen = false, finding = false;
+  function run() {
+    const on = q.value.trim() !== "";
+    if (on && !finding) wasOpen = more.open;
+    if (on) more.open = true; else if (finding) more.open = wasOpen;
+    finding = on;
+    more.classList.toggle("finding", on);
+    let n = 0;
+    rows.forEach(r => { r.hidden = on && !wordsMatch(r.hay, q.value); if (!r.hidden) n++; });
+    none.hidden = n > 0;
+  }
+  q.addEventListener("input", run);
+  window.addEventListener("pageshow", run);   /* Back keeps what was typed */
+})();

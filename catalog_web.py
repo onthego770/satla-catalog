@@ -739,14 +739,15 @@ def _invoiced_products(company):
     catalog entry where the invoice's item number is an item of the list.
     None can be ordered (`reg` None), so nothing is suggested: the customer
     page shows what was bought, how often and when. `page` says whether the
-    name can link to a product page."""
+    name can link to a product page; `nosku` marks a line that had no item
+    number, where the QuickBooks name stands in for it (not shown as a SKU)."""
     listed = {p["sku"]: p for p in db.state_products(g.db, company)}
     out = {}
     for key, name in _book(company)["names"].items():
         p = listed.get(key)
         out[key] = {"sku": key, "name": p["name"] if p else (name.rsplit(":", 1)[-1].strip() or name),
                     "brand": p["brand"] if p else "", "grape": "", "page": p is not None,
-                    "reg": None, "prev": None, "hand": None}
+                    "nosku": p is None and key == name, "reg": None, "prev": None, "hand": None}
     return out
 
 

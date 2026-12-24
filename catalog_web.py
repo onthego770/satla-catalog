@@ -394,9 +394,14 @@ def _list_page(have):
     box"). Rows keep the sheet's order (`n`; pricelist.ordered()). The price goes out only to
     someone who may see it, and only an admin gets the address that saves it."""
     prices = (db.snapshot(g.db, db.qbo_source(g.state))["data"] or {}) if _sees_prices(g.state) else None
+    meat = items.meat_all(g.db)
     products = [{
         "sku": r["sku"], "name": r["name"], "size": r["size"], "brand": r["brand"],
         "cat": r["category"], "upc": r["upc"], "n": n,
+        # What the search also finds: cut, hechsher, Beis Yosef, fresh / frozen, packaging.
+        **({"more": more} if (more := " ".join(
+            "Beis Yosef" if col == "beis_yosef" else v
+            for col, v in meat.get(r["sku"], {}).items())) else {}),
         **({"pv": r["photo_v"]} if r["photo_v"] else {}),
         **({"price": (prices.get(r["sku"]) or {}).get("price")} if prices is not None else {}),
     } for n, r in enumerate(pricelist.ordered(g.db, g.state))]
@@ -629,10 +634,14 @@ def product(sku):
         p = dict(other, uncataloged=False)      # inventory never read yet: show it
     bpc = p["bottles_per_case"]
     listed = _price_list(g.state)
+    meat = items.meat_of(g.db, sku) if listed else {}
     facts = [(label, value) for label, value in (
-        ("Brand", p["brand"]), ("Section", p["category"]), ("Type", p["type"]),
-        ("Country", p["country"]), ("Specs", p["size"]), ("UPC", p["upc"]),
-        ("Kosher certifier", p["certifier"]), ("SKU", p["sku"])) if value
+        ("Brand", p["brand"]), ("Category", p["category"]), ("Cut", meat.get("cut")),
+        # The hechsher an admin set; until then, the kosher line the supplier printed.
+        ("Hechsher", meat.get("hechsher") or p["certifier"]),
+        ("Beis Yosef", meat.get("beis_yosef")), ("Fresh / Frozen", meat.get("fresh_frozen")),
+        ("Packaging", meat.get("packaging")), ("Specs", p["size"]), ("UPC", p["upc"]),
+        ("SKU", p["sku"])) if value
     ] if listed else [
         ("Brand", p["brand"]), ("Category", p["category"]), ("Type", p["type"]),
         ("Style", p["style"]), ("Sweetness", p["sweetness"]), ("Grape / base", p["grape"]),
@@ -732,18 +741,20 @@ def _book(company):
     return held[1]
 
 
-def _invoiced_products(company):
+def _invoiced_products(company, older=None):
     """The `products` of insight.brief() for a state with no orders (a price
     list with customers: Meat): everything its invoices name, called what
     QuickBooks calls it (without QuickBooks' category in front), or by its
     catalog entry where the invoice's item number is an item of the list.
     None can be ordered (`reg` None), so nothing is suggested: the customer
     page shows what was bought, how often and when. `page` says whether the
-    name can link to a product page; `nosku` marks a line that had no item
+    name can link to a product page. `older` is {key: name} from invoices
+    older than the stored ones (one customer's whole history), added so that
+    "ever bought" can name them; `nosku` marks a line that had no item
     number, where the QuickBooks name stands in for it (not shown as a SKU)."""
     listed = {p["sku"]: p for p in db.state_products(g.db, company)}
     out = {}
-    for key, name in _book(company)["names"].items():
+    for key, name in {**(older or {}), **_book(company)["names"]}.items():
         p = listed.get(key)
         out[key] = {"sku": key, "name": p["name"] if p else (name.rsplit(":", 1)[-1].strip() or name),
                     "brand": p["brand"] if p else "", "grape": "", "page": p is not None,
@@ -755,10 +766,38 @@ def _brief(company, cid, today=None):
     """insight.brief() for one customer: what they buy, what they stopped
     buying, what similar customers carry, what is new, and what to ask for.
     The products are the ones New Order offers (_order_products()), so what is
-    suggested is exactly what can be ordered."""
-    products = (_invoiced_products(company) if not _takes_orders(company)
-                else {p["sku"]: p for p in _order_products(company, cid, barred=True)})
-    return insight.brief(_book(company), cid, products, today or _today())
+    suggested is exactly what can be ordered.
+
+    "What they buy" is of all time (the owner, 2026-12-17): the customer's
+    whole invoice history, through the one call for invoices, sorted out by
+    the same insight.book() as the state's stored invoices.
+
+    Discontinued items (the owner, 2026-12-17: "a checkbox to add discontinued
+    items", to look up what a customer paid for one): what the customer's
+    invoices name by item number and the state does not list today (gone from
+    its inventory, or hidden on the site), marked `gone`. They are in that
+    list only, behind its tick box, never suggested and never orderable. A tax
+    line is not a product (`tax` in the QuickBooks items read) and stays out."""
+    ever = insight.book(db.get_customer_invoices(g.db, company, cid, days=None),
+                        by_name=_price_list(company))
+    if not _takes_orders(company):
+        products = _invoiced_products(company, ever["names"])
+    else:
+        products = {p["sku"]: p for p in _order_products(company, cid, barred=True)}
+        items = db.snapshot(g.db, db.qbo_source(company))["data"] or {}
+        last = db.last_prices(g.db, company, cid)
+        for sku, name in ever["names"].items():
+            if sku in products or (items.get(sku) or {}).get("tax"):
+                continue
+            entry = db.product(g.db, sku) or {}          # its catalog entry, when it has one
+            products[sku] = {
+                "sku": sku, "name": entry["name"] if entry else (name.rsplit(":", 1)[-1].strip() or name),
+                "brand": entry["brand"] if entry else "", "grape": entry["grape"] if entry else "",
+                "country": entry["country"] if entry else "", "cat": entry["category"] if entry else "",
+                "size": entry["size"] if entry else "", "page": False, "gone": True,
+                "reg": None, "hand": None, "prev": _paid(last.get(sku))}
+    return insight.brief(_book(company), cid, products, today or _today(),
+                         history=ever["buys"].get(str(cid)))
 
 
 @app.template_filter("shortday")
@@ -777,6 +816,27 @@ def span(days):
     return insight.span(days)
 
 
+def _money_box(company, seen):
+    """What the customers `seen` (rows of db.customers() of one state) owe, for
+    the money box (the owner, 2026-12-15): "Total due" = QuickBooks' balances;
+    "Total open" = what is still unpaid on their open invoices; "Past due" =
+    the part on invoices past their due date, with the oldest due date."""
+    ids = {r["id"] for r in seen}
+    owing = [r for r in seen if (r["balance"] or 0) > 0.004]
+    late = [r for r in seen if (r["overdue"] or 0) > 0.004]
+    still_open = [v for v in db.get_customer_invoices(g.db, company, open_only=True)
+                  if v["customer_id"] in ids]
+    return {
+        "due": sum(r["balance"] for r in owing), "due_customers": len(owing),
+        "open": sum(v["balance"] or 0 for v in still_open), "open_n": len(still_open),
+        "open_customers": len({v["customer_id"] for v in still_open}),
+        "late": sum(r["overdue"] for r in late), "late_customers": len(late),
+        "late_n": sum(r["overdue_n"] or 0 for r in late),
+        "late_since": _date(min(r["overdue_since"] for r in late if r["overdue_since"]))
+                      if any(r["overdue_since"] for r in late) else None,
+    }
+
+
 @app.route("/customers")
 @login_required
 def customers():
@@ -790,10 +850,9 @@ def customers():
         {cid: [_date(d) for d in days] for cid, days in db.order_days(g.db, g.state).items()},
         _today())
     rows, seen = [], db.customers(g.db, g.state, _whose())
-    # Above the list: what these customers owe in all, what is past due, and
-    # the customers most worth a call today (catalog_insight.opportunities()).
-    owing = [r for r in seen if (r["balance"] or 0) > 0.004]
-    late = [r for r in seen if (r["overdue"] or 0) > 0.004]
+    # Above the list: what these customers owe in all, what is past due
+    # (_money_box()), and the customers most worth a call today
+    # (catalog_insight.opportunities()).
     names = {r["id"]: r for r in seen}
     # Sales (the owner, 2026-12-15: "Sales = only the current login
     # (salesman)"): the customers under the signed-in person's own name, also
@@ -815,22 +874,16 @@ def customers():
             ((k, v[0], v[1]) for k, v in people.items()), key=lambda w: w[1].casefold())
         start = me if me in people else ""
     sales = {k: insight.sales(orders, ids, _today()) for k, _n, ids in who}
-    # "Total open": what is still unpaid on the open invoices of these customers
-    still_open = [v for v in db.get_customer_invoices(g.db, g.state, open_only=True)
-                  if v["customer_id"] in names]
     board = {
-        "due": sum(r["balance"] for r in owing), "due_customers": len(owing),
-        "open": sum(v["balance"] or 0 for v in still_open), "open_n": len(still_open),
-        "open_customers": len({v["customer_id"] for v in still_open}),
+        **_money_box(g.state, seen),
         "sales": sales, "sales_who": [(k, n) for k, n, _i in who], "sales_start": start,
-        "late": sum(r["overdue"] for r in late), "late_customers": len(late),
-        "late_n": sum(r["overdue_n"] or 0 for r in late),
-        "late_since": _date(min(r["overdue_since"] for r in late if r["overdue_since"]))
-                      if any(r["overdue_since"] for r in late) else None,
         "asks": [{**o, "name": names[o["id"]]["name"], "city": names[o["id"]]["city"],
                   "late": names[o["id"]]["overdue"] or 0}
                  for o in insight.opportunities(_book(g.state)["orders"], list(names), _today())],
     }
+    # Beside each customer: the last 12 months' sales against the 12 months
+    # before (the owner, 2026-12-17)
+    perf = insight.performance(orders, [r["id"] for r in seen], _today())
     for r in seen:
         f = flags.get(r["id"])
         rows.append({"co": r["company"], "id": r["id"], "name": r["name"], "city": r["city"],
@@ -839,6 +892,7 @@ def customers():
                      "bal": round(r["balance"] or 0, 2), "late": round(r["overdue"] or 0, 2),
                      "open": r["open_n"] or 0,       # open invoices, for the "Open" button
                      # the Active | Inactive switch (the owner, 2026-12-17)
+                     **({"yr": perf[r["id"]]} if r["id"] in perf else {}),
                      **({"off": 1} if insight.inactive(
                          r["balance"], f["days"] if f else None,
                          (r["open_n"] or 0) or (r["overdue"] or 0) > 0.004) else {}),
@@ -1138,8 +1192,14 @@ def _order_products(company, cid, barred=False):
                     "region": r["region"], "reg": (prices.get(sku) or {}).get("price"),
                     "hand": _cases(hand) if hand is not None else None,
                     **({"out": 1} if _out(have, sku) else {}),
-                    "prev": {"p": prev["price"], "d": _day(prev["date"])} if prev else None})
+                    "prev": _paid(prev)})
     return out
+
+
+def _paid(prev):
+    """What a customer last paid for a product, as the pages carry it: {p: the
+    price per case, d: the day}, from a row of db.last_prices(); None for none."""
+    return {"p": prev["price"], "d": _day(prev["date"])} if prev else None
 
 
 def _order_sources(company):
@@ -1288,6 +1348,138 @@ def order_send(company, cid):
 
 # --- Admin: logins (owner, 2026-11-15) -----------------------------------------
 
+# The snapshots the refresh keeps KOVAL's figures in (catalog_live.py, which
+# this worker never loads: the names are repeated here, as plain words).
+CHANNEL_NAME = "KOVAL"
+CHANNEL_SOURCE, CHANNEL_MONTHS_SOURCE = "channel_koval", "channel_koval_months"
+CHANNEL_OWED_SOURCE = "channel_koval_owed"
+
+
+@app.route("/admin/dashboard")
+@admin_required
+def admin_dashboard():
+    """Admin > Dashboard (the owner, 2026-12-17): "all the sales figures like
+    on the general customers page but for IL / FL / MEAT / KOVAL, like four
+    squares over two rows (2x2), and then underneath a fifth section where we
+    combine all the info for a general Satla Spirits square". Each square has
+    the Sales card and the money box ("Both sales and money box"), over every
+    customer of the state.
+
+    KOVAL is not a state: its square is its MMK orders (mmk_koval_orders: the
+    totals only, the one exception to "no KOVAL orders on the site"), a sale
+    being the invoice total, tax lines included, on the delivery day; in
+    place of a money box it has the profit and loss the owner defined
+    (insight.channel_months()). The Satla square counts KOVAL at its full
+    sales, and says in small print what the total is with KOVAL at its profit
+    only (his answer: "Koval as full sales? Can you write in small script
+    somewhere with just profit only?")."""
+    today, squares, merged, totals = _today(), [], {}, []
+    # KOVAL's months first: the company that carries KOVAL in its books has
+    # KOVAL's part taken out of its P&L (insight.company_pnl())
+    rows = [(_date(d), c, t, i) for d, c, t, i in db.koval_orders(g.db)]
+    months = insight.channel_months(
+        rows, db.snapshot(g.db, CHANNEL_MONTHS_SOURCE)["data"] or {},
+        (db.snapshot(g.db, CHANNEL_SOURCE)["data"] or {}).get("taxes", {}), today)
+    for code in g.states:
+        if not _has_customers(code):
+            continue
+        seen = db.customers(g.db, code, None)
+        orders = _book(code)["orders"]
+        ids = [r["id"] for r in seen]
+        money = _money_box(code, seen)
+        squares.append({"key": code, "name": _state_name(code), "money": money,
+                        "sales": insight.sales(orders, ids, today),
+                        "pnl": insight.company_pnl(
+                            db.snapshot(g.db, db.pnl_source(code))["data"], today, months),
+                        "balance": insight.balance(
+                            db.snapshot(g.db, db.balance_source(code))["data"])})
+        merged.update({(code, cid): orders[cid] for cid in ids if cid in orders})
+        totals.append(money)
+    # KOVAL: its orders as one "customer" of insight.sales()
+    channel = {(CHANNEL_NAME,): [(d, i, 0.0, None) for d, _c, _t, i in rows]}
+    year = [m for m in months if m["month"].startswith(str(today.year))]
+    this = year[-1] if year and year[-1]["month"] == today.strftime("%Y-%m") else None
+    whole = None if not year else {
+        "label": str(today.year), "il_estimate": any(m["il_estimate"] for m in year),
+        "settled": all(m["settled"] for m in year),
+        "il_tax": sum(m["il_tax"] or 0 for m in year), "mmk": sum(m["mmk"] or 0 for m in year),
+        "mmk_missing": [m["label"].split()[0] for m in year if m["mmk"] is None],
+        **{k: round(sum(m[k] for m in year), 2) for k in ("sales", "city_tax", "cases", "profit", "cogs")}}
+    # KOVAL's money box (the owner, 2026-12-18): what is unpaid on its orders,
+    # as the library's own matching of deposits to orders gives it; invoices
+    # only, no customer is kept. "Total due" and "Total open" are one figure.
+    owed = db.snapshot(g.db, CHANNEL_OWED_SOURCE)["data"]
+    kmoney = None if not owed else {
+        "due": owed["open"], "due_customers": None, "open": owed["open"], "open_n": owed["open_n"],
+        "open_customers": None, "late": owed["late"], "late_n": owed["late_n"],
+        "late_customers": None, "check": owed["check"], "check_n": owed["check_n"],
+        "late_since": _date(owed["late_since"]) if owed["late_since"] else None}
+    if kmoney:
+        totals.append({**kmoney, "due_customers": 0, "open_customers": 0, "late_customers": 0})
+    koval = {"key": CHANNEL_NAME, "name": CHANNEL_NAME,
+             "sales": insight.sales(channel, list(channel), today),
+             "pnl": {"month": this, "ytd": whole}, "months": months, "money": kmoney}
+    merged.update(channel)
+    everything = insight.sales(merged, list(merged), today)
+    late_since = [m["late_since"] for m in totals if m["late_since"]]
+    both = {"key": "all", "name": "Satla Spirits",
+            "sales": everything,
+            "money": {**{k: sum(m[k] for m in totals) for k in (
+                "due", "due_customers", "open", "open_n", "open_customers",
+                "late", "late_customers", "late_n")},
+                "late_since": min(late_since) if late_since else None},
+            # the same totals with KOVAL at what Satla keeps on it, not its sales
+            "lean": {"month": round(everything["month"]["now"] - koval["sales"]["month"]["now"]
+                                    + (this["profit"] if this else 0), 2),
+                     "ytd": round(everything["ytd"]["now"] - koval["sales"]["ytd"]["now"]
+                                  + (whole["profit"] if whole else 0), 2)}}
+    # The P&L of all of Satla (the owner, 2026-12-18: "Total - Include Koval
+    # PnL"): the companies' own, KOVAL taken out of the one that carries it,
+    # and KOVAL's by his definitions added.
+    parts = [sq["pnl"] for sq in squares if sq["pnl"]]
+    kpnl = {"month": insight.channel_pnl(this) if this else None,
+            "ytd": insight.channel_pnl(whole) if whole else None}
+    both["pnl"] = {span: {k: round(sum(p[span][k] for p in parts)
+                                   + (kpnl[span][k] if kpnl[span] else 0.0), 2)
+                          for k in ("income", "cogs", "gross", "expenses", "other", "net")}
+                   for span in ("month", "ytd")} if parts else None
+    # All of Satla's balance sheet: the companies' added up (what one company
+    # owes another cancels out in "other assets"). KOVAL has no books of its own.
+    sheets = [sq["balance"] for sq in squares if sq["balance"]]
+    both["balance"] = {k: round(sum(b[k] for b in sheets), 2)
+                       for k in insight.BALANCE_LINES} if sheets else None
+    snap = db.snapshot(g.db, CHANNEL_SOURCE)
+    return render_template(
+        "dashboard.html", admin_page="dashboard", squares=squares, koval=koval, both=both,
+        balance={sq["key"]: sq["balance"] for sq in squares + [both]},
+        pnl={sq["key"]: sq["pnl"] for sq in squares + [both]},
+        pnl_missing=[sq["name"] for sq in squares if not sq["pnl"]],
+        names=[sq["name"] for sq in squares],
+        sales={sq["key"]: sq["sales"] for sq in squares + [koval, both]},
+        sources=_qbo_sources([sq["key"] for sq in squares]),
+        books_asof=[(sq["name"], _when(db.snapshot(g.db, db.pnl_source(sq["key"]))["fetched_at"]))
+                    for sq in squares],
+        channel_asof={"as_of": _when(snap["fetched_at"]), "stale": not snap["ok"]})
+
+
+@app.route("/admin/dashboard/refresh", methods=["POST"])
+@admin_required
+def admin_dashboard_refresh():
+    """Refresh now (the owner, 2026-12-18): read every company's Profit and
+    Loss and Balance Sheet from QuickBooks now. Like the customer page's
+    Refresh, it runs as a separate short process (`manage.py books-refresh`)
+    and the page waits for it. QuickBooks only: MMK is not touched."""
+    back = url_for("admin_dashboard")
+    try:
+        _invoice_job(["books-refresh"], timeout=100)
+    except RuntimeError as e:
+        app.logger.error("dashboard refresh failed: %s", e)
+        return render_template("message.html", title="Not refreshed", back=back, back_text="Dashboard",
+                               message=f"QuickBooks could not be read just now: {e} "
+                                       "The page still shows the last copy."), 502
+    return redirect(back)
+
+
 @app.route("/admin/users", methods=["GET", "POST"])
 @admin_required
 def admin_users():
@@ -1387,7 +1579,15 @@ def admin_item(sku):
     if p is None:
         abort(404)
     scratch = adding and items.inventory_item(g.db, sku) is None
-    source, matches = _copy_source(sku, p) if adding else (None, [])
+    # A price-list (meat) item: one only price lists hold, or a new one started
+    # from scratch on a price list's tab. Its form shows items.LIST_FIELDS and
+    # the meat fields, and nothing about drinks.
+    held = items.catalog_states(g.db, sku)
+    listed = (all(_price_list(st) for st in held) if held else
+              scratch and bool(g.state) and _price_list(g.state))
+    fields = items.LIST_FIELDS if listed else items.FIELDS
+    meat = items.meat_of(g.db, sku) if listed else None
+    source, matches = (None, []) if listed or not adding else _copy_source(sku, p)
     if source:
         p = items.copied(g.db, source, p)
     problems = []
@@ -1403,7 +1603,10 @@ def admin_item(sku):
                       "Undo is on this page if that was a mistake.")
                 return redirect(url_for("admin_history"))
         else:
-            values, problems = items.clean(request.form)
+            values, problems = items.clean(request.form, fields)
+            if listed:
+                meat, more = items.clean_meat(g.db, request.form, values["category"])
+                problems += more
             photos = _posted_photos()
             if photos is items.KEEP and source:
                 photos = items.photos_of(source["sku"]) or items.KEEP   # the copy takes the photo too
@@ -1414,8 +1617,13 @@ def admin_item(sku):
             if problems:
                 p = dict(p, **values)              # show what was typed
             else:
-                items.save(g.db, sku, items.merged(p, values), g.user,
-                           "add" if adding else "edit", photos=photos)
+                after = items.merged(p, values)
+                if listed:
+                    after["meat"] = meat
+                items.save(g.db, sku, after, g.user, "add" if adding else "edit", photos=photos)
+                if listed and scratch:
+                    # Added by hand: it shows on the list's page at once.
+                    pricelist.add_by_hand(g.db, g.state, sku, values["name"])
                 if g.state and db.state_product(g.db, g.state, sku):
                     return redirect(url_for("product", sku=sku))
                 _note(f"{values['name']} ({sku}) was saved. It is not in the "
@@ -1425,14 +1633,16 @@ def admin_item(sku):
     photo_sku = source["sku"] if source else (None if adding else sku)
     has_photo = bool(photo_sku) and (PHOTO_DIR / "detail" / f"{photo_sku}.webp").exists()
     shown = not adding and bool(g.state and db.state_product(g.db, g.state, sku))
-    held = items.catalog_states(g.db, sku)
     return render_template("item.html", p=p, adding=adding, scratch=scratch, shown=shown, problems=problems,
+                           listed=listed, meat=meat, meat_fields=items.MEAT_FIELDS,
+                           choices=items.choices(g.db) if listed else None,
+                           fresh_frozen=items.FRESH_FROZEN,
                            source=source, matches=[m for m in matches if not source or m["sku"] != source["sku"]],
                            photo_sku=photo_sku, photo_v=(source or p).get("photo_v"),
                            source_states="/".join(items.catalog_states(g.db, source["sku"])) if source else "",
                            # An item only a price list holds: its "size" is the list's Specs.
-                           specs=bool(held) and all(_price_list(st) for st in held),
-                           fields=items.FIELDS, suggest=items.suggestions(g.db),
+                           specs=listed,
+                           fields=fields, suggest=items.suggestions(g.db),
                            names=items.system_names(g.db, sku), has_photo=has_photo,
                            sizes=items.PHOTO_SIZES), (400 if problems else 200)
 
@@ -1622,7 +1832,42 @@ def admin_items():
     return render_template("items.html", rows=[r for r in rows if r["sku"] not in hidden],
                            hidden=[r for r in rows if r["sku"] in hidden],
                            state_name=_state_name(g.state), waiting=items.not_in_inventory(g.db),
+                           listed=_price_list(g.state),
                            inventory_name=g.states[g.state]["inventory"], note=_note())
+
+
+@app.route("/admin/lists", methods=["GET", "POST"])
+@admin_required
+def admin_choices():
+    """The lists a price-list (meat) item's form offers: the categories and the
+    cuts under each, the hechshers and the packagings. An admin adds to them,
+    renames one (every item that holds it follows) and removes one no item
+    holds (the owner, 2026-12-23: "This list today is just a starter, and it
+    will keep building")."""
+    if g.state is None or not _price_list(g.state):
+        abort(404)
+    error = None
+    if request.method == "POST":
+        f = request.form
+        field, parent, value = f.get("field") or "", f.get("parent") or "", f.get("value") or ""
+        try:
+            if f.get("action") == "add":
+                _note(f"{items.add_choice(g.db, field, value, parent)} was added.")
+            elif f.get("action") == "rename":
+                n = items.rename_choice(g.db, field, value, f.get("new"), g.user, parent)
+                _note(f"{value} is now {' '.join((f.get('new') or '').split())}"
+                      + (f", on {n} item{'' if n == 1 else 's'}." if n else "."))
+            elif f.get("action") == "remove":
+                items.remove_choice(g.db, field, value, parent)
+                _note(f"{value} was removed.")
+            else:
+                abort(400)
+            return redirect(url_for("admin_choices"))
+        except ValueError as e:
+            error = str(e)
+    return render_template("choices.html", choices=items.choices(g.db), use=items.choice_use(g.db),
+                           state_name=_state_name(g.state), note=_note(), error=error,
+                           longest=items.MAX_CHOICE), (400 if error else 200)
 
 
 @app.route("/admin/history", methods=["GET", "POST"])

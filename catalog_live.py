@@ -133,8 +133,10 @@ def read_company(state, qb, skus):
     items = {}
     if mc.state_info(state)["inventory"] != PRICE_LIST:
         prices = mc.get_regular_prices(state, qb=qb)
+        # `tax`: a tax line, not a product (the library's rule, mc.is_tax_sku()),
+        # so the site can leave it out of what a customer bought
         items = {r.sku: {"price": _num(r.unit_price), "bpc": _num(r.bpc), "ml": _num(r.vol_ml),
-                         "name": r.name}
+                         "name": r.name, **({"tax": True} if mc.is_tax_sku(r.sku) else {})}
                  for r in _wanted(prices, skus).itertuples()}
     raw_customers = qbo.fetch_customers(qb)
     custom = qbo.fetch_customer_custom_fields(qb)
@@ -273,6 +275,54 @@ def save_states(con):
         for code, info in mc.STATES.items()})
 
 
+def store_books(con, state, qb, label, log=print):
+    """Read and store one company's Profit and Loss for the year so far and
+    its Balance Sheet of today (the owner, 2026-12-18: both in each square of
+    the Dashboard). Two reports from QuickBooks, read-only; never raises (a
+    failure keeps the last good copy). Returns how many of the two were read."""
+    import qbo_mmk_salesorder as qbo
+    today, read = date.today(), 0
+    for name, source, fetch in (
+            (f"Profit and Loss for {today.year}", db.pnl_source(state),
+             lambda: qbo.fetch_profit_and_loss(qb, today.replace(month=1, day=1), today)),
+            ("Balance Sheet", db.balance_source(state),
+             lambda: qbo.fetch_balance_sheet(qb, today))):
+        try:
+            db.save_snapshot(con, source, payload=fetch())
+            read += 1
+            log(f"QuickBooks {label}: {name} read")
+        except Exception as e:                       # noqa: BLE001 - keep going
+            db.save_snapshot(con, source, error=f"{type(e).__name__}: {e}")
+            log(f"QuickBooks {label}: {name} FAILED - {type(e).__name__}: {e}")
+    return read
+
+
+def refresh_books(log=print):
+    """The "Refresh now" button of Admin > Dashboard (the owner, 2026-12-18):
+    read every company's Profit and Loss and Balance Sheet from QuickBooks now
+    and store them, so a change just made in the books shows without waiting
+    for the 30-minute refresh. QuickBooks only, read-only: MMK is not touched,
+    and the sales, the money owed and KOVAL's figures stay as the last full
+    refresh left them. Run by `manage.py books-refresh`, never inside the web
+    worker. Returns {'read': reports read, 'of': reports asked for}; raises
+    PipelineError when none could be read."""
+    mc = _library()
+    import qbo_mmk_salesorder as qbo
+    con, read, asked = db.connect(), 0, 0
+    for state, info in mc.STATES.items():
+        if info["inventory"] == PRICE_LIST and not info.get("qbo_config"):
+            continue
+        asked += 2
+        try:
+            with qbo.qbo_client(info["qbo_config"]) as qb:
+                read += store_books(con, state, qb, info["name"], log)
+        except Exception as e:                       # noqa: BLE001 - the next company
+            log(f"QuickBooks {info['name']}: FAILED - {type(e).__name__}: {e}")
+    if not read:
+        raise mc.PipelineError("QuickBooks gave none of the reports.")
+    return {"read": read, "of": asked}
+
+
 def refresh(log=print):
     """Read every state and store it in Catalog.db. One source failing does not
     stop the others; a failure keeps that source's last good figures.
@@ -347,6 +397,7 @@ def refresh(log=print):
                     log(f"QuickBooks {label}: {len(customers)} customers, {len(invoices)} "
                         f"invoices read; {kept} invoices in the kept history "
                         "(items and prices: the price lists held in Catalog.db)")
+                    store_books(con, state, qb, label, log)
             except Exception as e:                   # noqa: BLE001 - keep going
                 db.save_snapshot(con, db.company_source(state), error=f"{type(e).__name__}: {e}")
                 log(f"QuickBooks {label}: FAILED - {type(e).__name__}: {e}")
@@ -358,12 +409,14 @@ def refresh(log=print):
                 db.replace_company(con, state, customers, invoices, last_prices)
                 kept = db.keep_invoices(con, state, history)
                 db.save_snapshot(con, source, payload={
-                    s: {"price": v["price"], "name": v["name"]} for s, v in data.items()})
+                    s: {"price": v["price"], "name": v["name"],
+                        **({"tax": True} if v.get("tax") else {})} for s, v in data.items()})
                 db.save_snapshot(con, db.company_source(state), payload={})
                 results[source] = data
                 log(f"QuickBooks {label}: {len(data)} items, {len(customers)} customers, "
                     f"{len(invoices)} invoices, {len(last_prices)} previous prices read; "
                     f"{kept} invoices in the kept history")
+                store_books(con, state, qb, label, log)
                 inventory_read = True
                 inventory(state, qb)                 # same client when it is QuickBooks
         except Exception as e:                       # noqa: BLE001 - keep going
@@ -374,8 +427,167 @@ def refresh(log=print):
         if not inventory_read:
             # QuickBooks failed; inventory kept elsewhere (MMK) can still be read.
             inventory(state, None)
+    refresh_channel(con, log)                        # KOVAL's sales, from MMK
     con.close()
     return results
+
+
+# KOVAL's sales (the owner, 2026-12-17, for the admin Dashboard: KOVAL's sales
+# totals only, the one exception to "no KOVAL customers or orders on the site").
+# KOVAL is not a state: its orders are a channel of MMK's book, named as the
+# library names it.
+CHANNEL = "KOVAL"
+CHANNEL_SOURCE = "channel_koval"   # snapshot: when it was read, and the tax estimates
+CHANNEL_MONTHS_SOURCE = "channel_koval_months"   # snapshot: the closed months' figures
+CHANNEL_OWED_SOURCE = "channel_koval_owed"       # snapshot: what is unpaid on KOVAL's orders
+CHANNEL_DAYS = 1                   # every refresh reads the orders of today and this many
+                                   # days back (one MMK lookup per order, about 30 a day:
+                                   # a short window, often; the day's first read is wide)
+
+
+def read_channel_sales(since, months):
+    """KOVAL's orders delivered from `since` (a date) to today, and the Illinois
+    tax estimate for each of `months` ((year, month) pairs), through the
+    library: mmk_data.get_channel_orders() (the light list: no line drill-in)
+    and mmk_data.get_depletion_il_tax() (ONE report call per month). READ-ONLY.
+
+    Returns (orders, taxes): orders = [{invoice_id, po, day, cases, total,
+    invoice_total}], no customer; taxes = {'YYYY-MM': {cases, il_tax}} = what
+    MMK's Depletions report shows as sold in the month and the Illinois tax
+    on it (an estimate: see the library function).
+
+    Never triggers an MMK login (see the top of this file): when the saved
+    login is not alive it raises, and the stored figures stay."""
+    mc = _library()
+    import mmk_data as md
+    config = mc.load_config(mc.DEFAULT_CONFIG)
+    saved = mc.cached_session_status(config)
+    if saved != "alive":
+        raise mc.PipelineError(f"the saved MMK login is {saved}")
+    session, today = mc.get_session(config), date.today()
+    df = md.get_channel_orders(since, today, CHANNEL, session=session, config=config)
+    orders = [{"invoice_id": str(r.invoice_id), "po": str(r.po or ""),
+               "day": r.delivery_date.isoformat(), "cases": _num(r.cases) or 0.0,
+               "total": _num(r.total) or 0.0, "invoice_total": _num(r.invoice_total) or 0.0}
+              for r in df.itertuples()]
+    taxes = {}
+    for year, month in months:
+        first = date(year, month, 1)
+        last = min(today, (first + timedelta(days=31)).replace(day=1) - timedelta(days=1))
+        t = md.get_depletion_il_tax(first, last, CHANNEL, session=session, config=config)
+        taxes[first.strftime("%Y-%m")] = {"cases": t["cases"], "il_tax": t["il_tax"]["total"]}
+    return orders, taxes
+
+
+def read_channel_months(first):
+    """What the owner's own records hold for each month from `first`
+    ('YYYY-MM') to this one, through the library; no network, files only:
+
+      {'YYYY-MM': {cases, il_tax, mmk}}, each key only when known
+
+    cases, il_tax   the month as he reconciled it with KOVAL
+                    (koval_reconcile.load_records(): the cases the handling
+                    fee was taken on, and the Illinois tax)
+    mmk             MMK's fees for KOVAL on the month's OWN statement
+                    (mmk_billing.fees_summary(month)['total_row']['KOV']; the
+                    owner, 2026-12-17: "MMK Fees matched to their month, yes";
+                    the reconciliation itself deducts the month before's), only
+                    once a statement for the month is imported."""
+    _library()
+    import koval_reconcile as kr
+    import mmk_billing as mb
+    records, ledger, out = kr.load_records(), mb.load_ledger(), {}
+    year, month = map(int, first.split("-"))
+    today = date.today()
+    while (year, month) <= (today.year, today.month):
+        key, row = f"{year}-{month:02d}", {}
+        ours = (records.get(key) or {}).get("ours") or {}
+        if ours.get("cases") is not None:
+            row["cases"] = float(ours["cases"])
+        if (ours.get("lines") or {}).get("tax_il") is not None:
+            row["il_tax"] = float(ours["lines"]["tax_il"])
+        fees = mb.fees_summary(ledger=ledger, month=key)
+        if fees["statements"]:
+            row["mmk"] = float(fees["total_row"]["KOV"])
+        if row:
+            out[key] = row
+        year, month = (year, month + 1) if month < 12 else (year + 1, 1)
+    return out
+
+
+def read_channel_owed(book):
+    """What is unpaid on KOVAL's orders, for the money box of its square on
+    Admin > Dashboard (the owner, 2026-12-18: "put the Total Due / Total Open
+    / Past Due on the top of the square"), worked out by the library exactly
+    as its own KOVAL page does: koval_payments.board_for() matches the deposits
+    in the payments account of the library's own QuickBooks company against
+    `book` (db.koval_book(): the orders this site already stores, so MMK is
+    not read again), and koval_payments.outstanding() sums what no deposit
+    covers. READ-ONLY; never triggers an MMK login.
+
+    Returns {open, open_n, late, late_n, late_since ('YYYY-MM-DD' or None),
+    check, check_n}: `late` = unpaid and delivered more than the library's
+    AGING_DAYS ago, `late_since` the day the oldest of those fell due;
+    `check` = orders a deposit names but whose deposit does not add up, which
+    the library holds OUT of what is owed."""
+    mc = _library()
+    import koval_payments as kp
+    import qbo_mmk_salesorder as qbo
+    config = mc.load_config(mc.DEFAULT_CONFIG)
+    saved = mc.cached_session_status(config)
+    if saved != "alive":
+        raise mc.PipelineError(f"the saved MMK login is {saved}")
+    orders = [{**o, "delivery_date": date.fromisoformat(o["delivery_date"])} for o in book]
+    with qbo.qbo_client() as qb:
+        board = kp.board_for(orders, qb, session=mc.get_session(config), config=config)
+    owed = kp.outstanding(board["orders"])
+    late = [o for o in board["orders"] if o["status"] == "overdue"]
+    days = [o["delivery_date"] for o in late if o.get("delivery_date")]
+    return {"open": round(owed["total"], 2), "open_n": owed["count"],
+            "late": round(sum(o["invoice_total"] or 0.0 for o in late), 2), "late_n": len(late),
+            "late_since": (min(days) + timedelta(days=kp.AGING_DAYS)).isoformat() if days else None,
+            "check": round(owed["check_total"], 2), "check_n": len(owed["check_rows"])}
+
+
+def refresh_channel(con, log=print):
+    """Bring the stored KOVAL sales up to date; never raises. Every refresh
+    reads the orders of the last CHANNEL_DAYS days and this month's tax
+    estimate. The first refresh of each day reads from the 1st of LAST month
+    instead (and last month's tax estimate too), so an order changed or
+    cancelled after its delivery is put right within a day. A month that is
+    closed is taken from the owner's own reconciliation, not from here."""
+    today = date.today()
+    held = db.snapshot(con, CHANNEL_SOURCE)["data"] or {}
+    last_month = today.replace(day=1) - timedelta(days=1)
+    whole = held.get("whole") != today.isoformat()
+    since = last_month.replace(day=1) if whole else today - timedelta(days=CHANNEL_DAYS)
+    months = ([(last_month.year, last_month.month)] if whole else []) + [(today.year, today.month)]
+    try:
+        orders, taxes = read_channel_sales(since, months)
+        kept = db.keep_koval_orders(con, orders, since=since.isoformat())
+        db.save_snapshot(con, CHANNEL_SOURCE, payload={
+            "whole": today.isoformat(), "taxes": {**held.get("taxes", {}), **taxes}})
+        log(f"MMK {CHANNEL}: {len(orders)} orders read from {since}; {kept} kept; "
+            f"Illinois tax estimate for {', '.join(sorted(taxes))}")
+    except Exception as e:                           # noqa: BLE001 - keep going
+        db.save_snapshot(con, CHANNEL_SOURCE, error=f"{type(e).__name__}: {e}")
+        log(f"MMK {CHANNEL}: FAILED - {type(e).__name__}: {e}")
+    try:                                             # what is unpaid, from the stored orders
+        owed = read_channel_owed(db.koval_book(con))
+        db.save_snapshot(con, CHANNEL_OWED_SOURCE, payload=owed)
+        log(f"{CHANNEL} unpaid: {owed['open_n']} orders, {owed['late_n']} of them past due")
+    except Exception as e:                           # noqa: BLE001 - keep going
+        db.save_snapshot(con, CHANNEL_OWED_SOURCE, error=f"{type(e).__name__}: {e}")
+        log(f"{CHANNEL} unpaid: FAILED - {type(e).__name__}: {e}")
+    try:                                             # files only: no MMK needed
+        first = con.execute("SELECT MIN(day) FROM mmk_koval_orders").fetchone()[0]
+        if first:
+            months = read_channel_months(first[:7])
+            db.save_snapshot(con, CHANNEL_MONTHS_SOURCE, payload=months)
+            log(f"{CHANNEL} closed months: {len(months)} with figures")
+    except Exception as e:                           # noqa: BLE001 - keep going
+        db.save_snapshot(con, CHANNEL_MONTHS_SOURCE, error=f"{type(e).__name__}: {e}")
+        log(f"{CHANNEL} closed months: FAILED - {type(e).__name__}: {e}")
 
 
 def _invoices():

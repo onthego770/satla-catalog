@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% set section = 'admin' %}
+{% block title %}Dashboard · Satla Spirits{% endblock %}
+{% block body %}
+<main class="wrap"><div class="pad">
+  {% include "_admin_nav.html" %}
+  {# Admin > Dashboard (the owner, 2026-12-17): four squares, one for each state and one for KOVAL, then all of Satla Spirits. Each has the Sales card with the profit and loss under it (the owner, 2026-12-18: "underneath the Sales chart on the left to keep things more balanced"), and the money box with the balance sheet under it; all drawn by static/dashboard.js #}
+  <div class="dashhead"><h2 class="title">Dashboard</h2>
+    <div class="tools">
+      {# Refresh now (the owner, 2026-12-18): the profit and loss and the balance sheet of every company from QuickBooks now; MMK is not read #}
+      <form method="post" action="{{ url_for('admin_dashboard_refresh') }}" class="fresh">
+        <input type="hidden" name="csrf" value="{{ form_token() }}">
+        <button class="btn" type="submit" title="Read every company's profit and loss and balance sheet from QuickBooks now (about half a minute)">Refresh now</button>
+      </form>
+      <select class="inp" id="salespan" aria-label="Sales period"><option value="month">This month</option><option value="ytd">Year to date</option></select></div></div>
+  <div class="squares">
+    {% for sq in squares %}
+    <section class="square" aria-label="{{ sq.name }}"><h2>{{ sq.name }}</h2>
+      <div class="pair">
+        <div class="box sales"><h3>Sales</h3><div data-sales="{{ sq.key }}"></div><div class="books" data-profit="{{ sq.key }}"></div></div>
+        {% with board = sq.money, books_key = sq.key %}{% include "_owed.html" %}{% endwith %}
+      </div>
+    </section>
+    {% endfor %}
+    <section class="square" aria-label="{{ koval.name }}"><h2>{{ koval.name }}</h2>
+      <div class="pair">
+        <div class="box sales"><h3>Sales</h3><div data-sales="{{ koval.key }}"></div><div class="books" data-profit="{{ koval.key }}"></div></div>
+        {% if koval.money %}{% with board = koval.money, books_key = koval.key %}{% include "_owed.html" %}{% endwith %}
+        {% else %}<div class="box owed"><h3>Total due</h3><span class="meta">What is unpaid on {{ koval.name }}’s orders has not been read yet.</span></div>{% endif %}
+      </div>
+    </section>
+  </div>
+  <section class="square whole" aria-label="{{ both.name }}"><h2>{{ both.name }}</h2>
+    <div class="pair">
+      <div class="box sales"><h3>Sales · {{ names|join(', ') }} and {{ koval.name }}</h3><div data-sales="{{ both.key }}"></div>
+        <span class="meta small" id="lean"></span><div class="books" data-profit="{{ both.key }}"></div></div>
+      {% with board = both.money, books_key = both.key %}{% include "_owed.html" %}{% endwith %}
+    </div>
+    <p class="meta small">Each balance sheet is QuickBooks’ own report for the company as of the last read; the Satla Spirits one is the companies’ added up, so what one company owes another cancels out. {{ koval.name }} has no books of its own: its cash and debts are inside the company that carries it.</p>
+    <p class="meta small">Profit and loss and balance sheet read from QuickBooks: {% for name, when in books_asof %}{{ name }} {% if when %}<time datetime="{{ when.iso }}">{{ when.text }}</time>{% else %}not yet{% endif %}{{ ', ' if not loop.last else '.' }}{% endfor %} “Refresh now” reads these again; the sales and the money owed follow the 30-minute refresh.</p>
+    <p class="meta small">Each profit and loss is QuickBooks’ own report for the company, as its books stand today{% if pnl_missing %} ({{ pnl_missing|join(', ') }}: not read yet){% endif %}; {{ koval.name }}’s is worked out from its orders.</p>
+    <p class="meta small">The money owed includes what is unpaid on {{ koval.name }}’s orders (an order no deposit covers; past due 30 days after delivery){% if koval.money and koval.money.check_n %}; {{ koval.money.check_n }} more ({{ koval.money.check|money }}) are named by a deposit that does not add up and are left out{% endif %}. The customer counts are {{ names|join(', ') }}.</p>
+  </section>
+  {% include "_qbo_asof.html" %}
+  <ul class="asof"><li{% if channel_asof.stale %} class="stale"{% endif %}>{{ koval.name }}: read from MMK{% if channel_asof.as_of %} as of <time datetime="{{ channel_asof.as_of.iso }}">{{ channel_asof.as_of.text }}</time>{% else %}, not read yet{% endif %}{% if channel_asof.stale and channel_asof.as_of %}. The latest read did not succeed, so this is the last known copy{% endif %}.</li></ul>
+</div></main>
+<script id="ddata" type="application/json" data-pnl="{{ koval.pnl|tojson|forceescape }}" data-lean="{{ both.lean|tojson|forceescape }}" data-books="{{ pnl|tojson|forceescape }}" data-balance="{{ balance|tojson|forceescape }}" data-channel="{{ koval.name }}">{{ sales|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="{{ asset('salescard.js') }}"></script><script src="{{ asset('dashboard.js') }}"></script>{% endblock %}

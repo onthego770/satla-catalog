@@ -275,7 +275,10 @@ a.btn{text-decoration:none}
 .rk3 .brow{grid-template-columns:30px minmax(0,1fr) auto}
 .rk4 .brow{grid-template-columns:40px minmax(0,1fr) auto}
 .rk5 .brow{grid-template-columns:50px minmax(0,1fr) auto}
-.brow[hidden],.more.finding summary{display:none}
+.brow[hidden]{display:none}
+.morebtn{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:none;cursor:pointer;font-weight:600;font-size:13.5px;padding:8px 0}
+.morebtn[hidden]{display:none}
+.bgone{display:flex;margin:2px 0 6px}
 .srow.bq{margin:2px 0 6px}
 .brow .rk{font:700 14px/1.45 var(--display);color:var(--mute)}
 .brow a,.trio .box a{font-weight:600}
@@ -297,14 +300,15 @@ a.btn{text-decoration:none}
 @media (min-width:700px){.kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .owed .fig{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;border-top:1px solid var(--line);padding-top:7px;margin-top:3px}
 .owed .fig b{font:700 18px/1.2 var(--display);font-variant-numeric:tabular-nums}
-.owed .fig b.stop,.sales .dn{color:var(--stop)}
+.owed .fig b.stop,.sales .dn,.rowbtn .dn{color:var(--stop)}
 .owed .fig .meta{grid-column:1/-1}
 .saleshead{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .saleshead select{width:auto;max-width:11.5em;padding:3px 6px;font-size:13.5px}
 .saleshead .picks{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 .sales .cmp{font-size:13.5px;color:var(--mute)}
 .sales .cmp b{font-weight:600}
-.sales .up{color:var(--go)}
+.sales .up,.rowbtn .up{color:var(--go)}
+.rowbtn .yr b{font-weight:600;white-space:nowrap}
 .sales svg{display:block;width:100%;height:auto;margin-top:4px}
 .sales svg text{font:10px var(--body);fill:var(--mute)}
 @media (min-width:700px){.sales svg text{font-size:7.5px}}
@@ -313,6 +317,28 @@ a.btn{text-decoration:none}
 .sales .key i.k-last{border-top-color:var(--line)}
 .sales .key i.k-year{border-top:2px dotted var(--mute)}
 .board .list .rowbtn:last-child{border-bottom:0}
+/* Admin > Dashboard: a Sales card and a money box for each state, KOVAL and all of Satla */
+.dashhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.dashhead .title{margin:0}
+.dashhead .tools{display:flex;align-items:center;gap:8px}
+.dashhead .fresh .btn{padding:3px 10px;font-size:13.5px}
+.dashhead .fresh.busy .btn{opacity:.55;pointer-events:none}
+.dashhead select{width:auto;padding:3px 6px;font-size:13.5px}
+.squares{display:grid;grid-template-columns:minmax(0,1fr);gap:18px 14px}
+.square{display:flex;flex-direction:column;gap:6px;min-width:0}
+.square h2{font:700 17px/1.2 var(--display)}
+.square .pair{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.square .box{gap:5px}
+.square.whole{margin:18px 0 14px}
+.meta.small{font-size:12px}
+.square .books{display:flex;flex-direction:column;gap:5px;border-top:2px solid var(--ink);margin-top:8px;padding-top:9px}
+.square .books:empty{display:none}
+.square .books .fig{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-top:0;padding-top:0;margin-top:0}
+.square .books .fig b{font:700 15px/1.2 var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}
+.square .books .fig b.stop{color:var(--stop)}
+.square .books .fig.sum{border-top:1px solid var(--line);padding-top:4px}
+@media (min-width:700px){.square .pair{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:1100px){.squares{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* The catalog grouped (static/catalog.js, "Group by"): the two boxes, and the
    headings for the kind of product, the first grouping and the second. */
@@ -343,3 +369,7 @@ a.btn{text-decoration:none}
 .invrow .rowbtn{flex:1;min-width:0;border-bottom:0}
 .invdo{display:flex;flex-direction:column;gap:10px;margin-top:10px;max-width:560px}
 .invdo .meta.late{color:var(--stop)}
+/* Admin > Lists (a price list's categories and their cuts): the cuts sit in under their category */
+.sub{margin:0 0 14px 22px}
+.sub .list{border-top:0}
+.sub .srow,.box>.srow{margin-top:8px}

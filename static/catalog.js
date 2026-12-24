@@ -13,7 +13,7 @@
   const sid = s => String(s).replace(/[^a-zA-Z0-9]+/g, "_");
 
   P.forEach(p => {
-    p.hay = norm([p.name, p.brand, p.grape, p.country, p.region, p.sku, document.body.dataset.list ? p.cat : ""].join(" "));
+    p.hay = norm([p.name, p.brand, p.grape, p.country, p.region, p.sku, document.body.dataset.list ? p.cat : "", p.more].join(" "));
     p.grapes = p.grape ? p.grape.split(/\s*,\s*/) : [];
   });
   P.sort((a, b) => norm(a.brand + a.name).localeCompare(norm(b.brand + b.name)));
@@ -175,7 +175,7 @@
   function catalogHTML() {
     const base = baseList(), found = base.filter(p => fMatch(p)), res = S.g1 ? grouped(found) : found;
     const listView = S.menu === "brands" || S.menu === "countries";
-    let h = '<div class="srow"><input class="inp" id="q" type="search" data-in="q" placeholder="' + (LIST ? "Search name, section, item number" : "Search name, brand, grape, country, region") + '" value="' + esc(S.q) + '" aria-label="Search products" enterkeyhint="search"></div>';
+    let h = '<div class="srow"><input class="inp" id="q" type="search" data-in="q" placeholder="' + (LIST ? "Search name, category, hechsher, item number" : "Search name, brand, grape, country, region") + '" value="' + esc(S.q) + '" aria-label="Search products" enterkeyhint="search"></div>';
     h += '<div class="chips" id="menu" role="group" aria-label="Browse menu">' + MENU.map(m => '<button class="chip" data-act="menu" data-m="' + esc(m[0]) + '" aria-pressed="' + (isPick(m[0]) ? S.menu === "all" && S.picks.includes(m[0]) : S.menu === m[0] && !(m[0] === "all" && S.picks.length)) + '">' + esc(m[1]) + "</button>").join("") + "</div>";
     if (S.menu === "all") for (const k in SUB) if (S.picks.includes(k)) h += '<div class="chips" id="submenu-' + k + '" role="group" aria-label="' + k + ' types"><button class="chip" data-act="sub" data-m="' + k + '" data-s="" aria-pressed="' + (!S.subs[k].length) + '">All ' + k + "</button>" + SUB[k].map(s => '<button class="chip" data-act="sub" data-m="' + k + '" data-s="' + esc(s) + '" aria-pressed="' + S.subs[k].includes(s) + '">' + s + "</button>").join("") + "</div>";
     if (listView) {

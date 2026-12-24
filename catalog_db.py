@@ -165,6 +165,22 @@ CREATE TABLE IF NOT EXISTS qbo_invoice_history (
     last_seen   TEXT,               -- when a refresh last read it
     PRIMARY KEY (company, id)
 );
+-- KOVAL's sales, from MMK (the owner, 2026-12-17: "yes, run the one-time KOVAL
+-- read and store it", for a sales Dashboard he is weighing): one row per MMK
+-- order of the KOVAL channel, with its totals only. NO customer is kept: KOVAL
+-- customers and orders stay out of the site (the owner, 2026-11-14). No page
+-- reads it yet.
+CREATE TABLE IF NOT EXISTS mmk_koval_orders (
+    invoice_id    TEXT PRIMARY KEY,   -- MMK's invoice id
+    po            TEXT,
+    day           TEXT,               -- delivery date, YYYY-MM-DD
+    cases         REAL,
+    total         REAL,               -- the products only (what the library calls total_sales)
+    invoice_total REAL,               -- the same with the tax lines
+    first_seen    TEXT,
+    last_seen     TEXT
+);
+CREATE INDEX IF NOT EXISTS mmk_koval_orders_by_day ON mmk_koval_orders (day);
 -- for get_customer_invoices(): one customer's invoices, and the company's last read
 CREATE INDEX IF NOT EXISTS qbo_invoice_history_by_customer
     ON qbo_invoice_history (company, customer_id, txn_date);
@@ -197,6 +213,21 @@ CREATE TABLE IF NOT EXISTS hidden_items (
     sku       TEXT PRIMARY KEY,   -- an inventory item kept off Admin > Add items (both states)
     hidden_at TEXT NOT NULL,
     hidden_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meat_details (
+    sku          TEXT PRIMARY KEY,  -- what only a meat item has, beside its products row
+    cut          TEXT,              -- the second level under its category (Chicken: Wings)
+    hechsher     TEXT,
+    beis_yosef   TEXT,              -- 'Yes' or NULL: an add-on to any hechsher
+    fresh_frozen TEXT,              -- 'Fresh', 'Frozen' or NULL
+    packaging    TEXT
+);
+CREATE TABLE IF NOT EXISTS meat_choices (
+    field    TEXT NOT NULL,             -- 'category', 'cut', 'hechsher' or 'packaging'
+    parent   TEXT NOT NULL DEFAULT '',  -- a cut's category; '' for the others
+    value    TEXT NOT NULL,
+    position INTEGER NOT NULL,          -- the order they were added in
+    PRIMARY KEY (field, parent, value)
 );
 CREATE TABLE IF NOT EXISTS live_snapshot (
     source       TEXT PRIMARY KEY,
@@ -381,6 +412,20 @@ def out(have, sku):
     red "OUT" box like the Mevushal one). Unknown stock (inventory not read
     yet) is not called out."""
     return have is not None and sku in have and have[sku] is not None and have[sku] <= 0
+
+
+def pnl_source(state):
+    """Snapshot key of a state's Profit and Loss as its QuickBooks company
+    reports it, month by month for the year so far (the library's
+    qbo.fetch_profit_and_loss(); Admin > Dashboard)."""
+    return "pnl_" + state.lower()
+
+
+def balance_source(state):
+    """Snapshot key of a state's Balance Sheet as its QuickBooks company
+    reports it for the day of the refresh (the library's
+    qbo.fetch_balance_sheet(); Admin > Dashboard)."""
+    return "bal_" + state.lower()
 
 
 def inv_source(state):
@@ -650,6 +695,53 @@ def keep_invoices(con, company, history):
              for v in history])
     return con.execute("SELECT COUNT(*) FROM qbo_invoice_history WHERE company = ?",
                        (company,)).fetchone()[0]
+
+
+def keep_koval_orders(con, orders, since=None):
+    """Add KOVAL's MMK orders to mmk_koval_orders: a new order is added and one
+    already there is brought up to date. `orders` is [{invoice_id, po, day
+    (YYYY-MM-DD), cases, total, invoice_total}] (catalog_live.read_channel_sales()).
+
+    `since` (YYYY-MM-DD) says the list is EVERY order delivered from that day
+    on: a stored order of those days that is not in it is taken out (MMK no
+    longer has it, or its delivery moved). Without `since` nothing is taken
+    out. Returns how many are kept."""
+    now = datetime.now().isoformat(timespec="seconds")
+    with con:
+        if since:
+            ids = {o["invoice_id"] for o in orders}
+            gone = [r["invoice_id"] for r in con.execute(
+                "SELECT invoice_id FROM mmk_koval_orders WHERE day >= ?", (since,))
+                    if r["invoice_id"] not in ids]
+            con.executemany("DELETE FROM mmk_koval_orders WHERE invoice_id = ?",
+                            [(i,) for i in gone])
+        con.executemany(
+            "INSERT INTO mmk_koval_orders (invoice_id, po, day, cases, total, invoice_total, "
+            "first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?) "
+            "ON CONFLICT (invoice_id) DO UPDATE SET po = excluded.po, day = excluded.day, "
+            "cases = excluded.cases, total = excluded.total, "
+            "invoice_total = excluded.invoice_total, last_seen = excluded.last_seen",
+            [(o["invoice_id"], o["po"], o["day"], o["cases"], o["total"], o["invoice_total"],
+              now, now) for o in orders])
+    return con.execute("SELECT COUNT(*) FROM mmk_koval_orders").fetchone()[0]
+
+
+def koval_book(con):
+    """KOVAL's stored orders as the library's payment matching takes them
+    (koval_payments.board_for()): [{invoice_id, po, customer '', delivery_date
+    'YYYY-MM-DD', cases, invoice_total}]. No customer is kept."""
+    return [{"invoice_id": r["invoice_id"], "po": r["po"], "customer": "",
+             "delivery_date": r["day"], "cases": r["cases"], "invoice_total": r["invoice_total"]}
+            for r in con.execute("SELECT invoice_id, po, day, cases, invoice_total "
+                                 "FROM mmk_koval_orders WHERE day IS NOT NULL ORDER BY day")]
+
+
+def koval_orders(con):
+    """KOVAL's stored orders, oldest first: [(day 'YYYY-MM-DD', cases, total,
+    invoice_total)] (mmk_koval_orders; no customer is kept)."""
+    return [(r["day"], r["cases"] or 0.0, r["total"] or 0.0, r["invoice_total"] or 0.0)
+            for r in con.execute("SELECT day, cases, total, invoice_total FROM mmk_koval_orders "
+                                 "WHERE day IS NOT NULL ORDER BY day")]
 
 
 # What a customer WITHOUT a spirits licence may not be offered or sold (the

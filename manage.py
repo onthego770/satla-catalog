@@ -260,6 +260,13 @@ def cmd_invoice_send(args):
     print(json.dumps(sent))
 
 
+def cmd_books_refresh(_args):
+    """Read every company's Profit and Loss and Balance Sheet from QuickBooks
+    now and store them (the Refresh now button of Admin > Dashboard). A read;
+    MMK is not touched."""
+    print(json.dumps(_invoice_job(lambda live: live.refresh_books(log=lambda _line: None))))
+
+
 def cmd_customer_refresh(args):
     """Read one customer's balance and invoices from QuickBooks now and store
     them (the Refresh button on the customer page). A read."""
@@ -410,6 +417,7 @@ def main():
     ip.add_argument("invoice_ids", nargs="+", help="QuickBooks invoice Ids; several make one PDF")
     ip.add_argument("--customer", help="they must all be this QuickBooks customer's")
     ip.set_defaults(func=cmd_invoice_pdf)
+    sub.add_parser("books-refresh").set_defaults(func=cmd_books_refresh)
     cr = sub.add_parser("customer-refresh")
     cr.add_argument("state"); cr.add_argument("customer", help="the QuickBooks customer Id")
     cr.set_defaults(func=cmd_customer_refresh)

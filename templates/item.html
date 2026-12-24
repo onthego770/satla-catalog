@@ -5,13 +5,15 @@
 <main class="wrap"><div class="pad">
   <div><a class="link" href="{{ url_for('product', sku=p['sku']) if shown else url_for('admin_items') }}">‹ Back without saving</a></div>
   <h2 class="title">{{ 'Add to catalog' if adding else 'Edit item' }} <span class="st">{{ p['sku'] }}</span></h2>
-  {% if scratch %}<p class="meta">A new item, from scratch: neither QuickBooks nor MMK holds item number {{ p['sku'] }} yet. Fill in the form and press Add to catalog. It shows in a state's catalog once that state's QuickBooks or MMK has the same item number; until then it is listed on Admin › Add items.</p>
+  {% if scratch and listed %}<p class="meta">A new item, added by hand: no supplier's list holds item number {{ p['sku'] }}. Fill in the form and press Add to catalog. It shows on the catalog page at once, at the end of its category; type its price there.</p>
+  {% elif scratch %}<p class="meta">A new item, from scratch: neither QuickBooks nor MMK holds item number {{ p['sku'] }} yet. Fill in the form and press Add to catalog. It shows in a state's catalog once that state's QuickBooks or MMK has the same item number; until then it is listed on Admin › Add items.</p>
   {% elif adding %}<p class="meta">This item has no catalog entry yet. The name, bottle size and bottles per case below are what the inventory system holds; change them as you like, fill in the rest, and press Save.</p>{% endif %}
   {% if source %}<p class="okbox" role="status">Filled in from <b>{{ source['name'] }}</b> ({{ source['sku'] }}{% if source_states %}, in the {{ source_states }} catalog{% endif %}): every detail, the description and the photo. {% if not scratch %}The name, bottle size and bottles per case are what the inventory system holds. {% endif %}Check them, change what differs, and press Add to catalog. <a class="link" href="{{ url_for('admin_item', sku=p['sku'], copy='', **({'new': 1} if scratch else {})) }}">Not the same item? Start blank</a></p>{% endif %}
   {% if adding and matches %}<div class="box"><h3>{{ 'Other possible matches' if source else 'Maybe the same item, in the other catalog' }}</h3>
     {% for m in matches %}<div class="srow"><a class="link" href="{{ url_for('admin_item', sku=p['sku'], copy=m['sku'], **({'new': 1} if scratch else {})) }}">Fill from {{ m['name'] }} ({{ m['sku'] }})</a> <span class="meta">{{ m['why'] }}</span></div>{% endfor %}
   </div>{% endif %}
   {% for problem in problems %}<p class="alert" role="alert">{{ problem }}</p>{% endfor %}
+  {% if not listed %}
   <div class="box" id="sourcebox" data-url="{{ url_for('admin_source') }}" data-find="{{ url_for('admin_source_find') }}" data-paste="{{ url_for('admin_source_paste') }}" data-csrf="{{ form_token() }}" data-sku="{{ p['sku'] }}">
     <h3>Find this item on Kosher Wine World, Kosher Wine Direct and KosherWine.com</h3>
     <div class="fgrid">
@@ -35,6 +37,7 @@
     <p class="meta" id="source-msg" role="status">Blank fields are filled in from the page you choose (details, description, photo); where you already have a value you get a button instead. Nothing is saved until you press {{ 'Add to catalog' if adding else 'Save' }}.</p>
     <div class="uacts" id="source-acts"></div>
   </div>
+  {% endif %}
   <div class="cust">
     <div class="box" id="photobox" data-grid="{{ sizes['grid']|join('x') }}" data-detail="{{ sizes['detail']|join('x') }}">
       <h3>Photo</h3>
@@ -57,7 +60,11 @@
         {% for col, label, kind, longest in fields %}
           {% set v = p[col] %}
           <label class="field{% if kind == 'long' or col == 'name' %} wide{% endif %}" for="f-{{ col }}">{{ 'Specs' if specs and col == 'size' else label }}
-          {% if kind == 'long' %}<textarea class="inp" id="f-{{ col }}" name="{{ col }}" rows="6" maxlength="{{ longest }}">{{ v or '' }}</textarea>
+          {% if listed and col == 'category' %}<select class="inp" id="f-{{ col }}" name="{{ col }}">
+            <option value=""{% if not v %} selected{% endif %}>(none)</option>
+            {% for c in choices['category'] %}<option value="{{ c }}"{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}
+            {% if v and v not in choices['category'] %}<option value="{{ v }}" selected>{{ v }}</option>{% endif %}</select>
+          {% elif kind == 'long' %}<textarea class="inp" id="f-{{ col }}" name="{{ col }}" rows="6" maxlength="{{ longest }}">{{ v or '' }}</textarea>
           {% elif kind == 'yesno' %}<select class="inp" id="f-{{ col }}" name="{{ col }}">
             <option value=""{% if not v %} selected{% endif %}>(blank)</option>
             <option value="Yes"{% if v == 'Yes' %} selected{% endif %}>Yes</option>
@@ -68,6 +75,7 @@
           {% if col == 'name' %}
             {% for system, name in names %}<span class="meta">{{ system }} calls it: {{ name }}</span>{% endfor %}
             <span class="meta">Changing the name changes it in the catalog only. QuickBooks and MMK keep their own names.</span>
+          {% elif col == 'category' and listed %}<span class="meta">The heading the item stands under on the catalog page. <a class="link" href="{{ url_for('admin_choices') }}">Add or rename categories, cuts, hechshers and packagings</a></span>
           {% elif col == 'category' %}<span class="meta">Category and Type decide where the item sits in the menu.</span>
           {% elif col == 'grape' %}<span class="meta">More than one: separate with commas.</span>
           {% elif col == 'size' %}<span class="meta">{{ 'The pack or weight, as the price list gives it.' if specs else 'For example 750 ml or 1.5 L.' }}</span>
@@ -76,9 +84,22 @@
           {% endif %}
           </label>
         {% endfor %}
+        {% if listed %}{% for col, label, kind in meat_fields %}
+          {% set v = meat.get(col) or '' %}
+          {% if kind == 'check' %}<label class="opt"><input type="checkbox" id="m-{{ col }}" name="meat_{{ col }}" value="Yes"{% if v %} checked{% endif %}><span>{{ label }}</span></label>
+          {% else %}<label class="field" for="m-{{ col }}">{{ label }}
+            <select class="inp" id="m-{{ col }}" name="meat_{{ col }}">
+            <option value=""{% if not v %} selected{% endif %}>(blank)</option>
+            {% if col == 'cut' %}{% for cat in choices['category'] if choices['cut'].get(cat) %}<optgroup label="{{ cat }}">
+              {% for c in choices['cut'][cat] %}<option value="{{ c }}"{% if v == c and p['category'] == cat %} selected{% endif %}>{{ c }}</option>{% endfor %}</optgroup>{% endfor %}
+            {% else %}{% for c in (fresh_frozen if kind == 'fixed' else choices[col]) if c %}<option value="{{ c }}"{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}{% endif %}
+            </select>
+            {% if col == 'cut' %}<span class="meta">A cut of the category chosen above.</span>{% endif %}
+          </label>{% endif %}
+        {% endfor %}{% endif %}
         </div>
         {% for col, values in suggest.items() %}<datalist id="dl-{{ col }}">{% for value in values %}<option value="{{ value }}">{% endfor %}</datalist>{% endfor %}
-        <p class="meta">SKU, regular price, cases on hand and customers are not edited here: they come from QuickBooks and MMK.</p>
+        <p class="meta">{{ 'The item number is not edited here, and the price is typed on the catalog page.' if listed else 'SKU, regular price, cases on hand and customers are not edited here: they come from QuickBooks and MMK.' }}</p>
         <div class="srow"><button class="btn pri" type="submit" id="save">{{ 'Add to catalog' if adding else 'Save' }}</button></div>
       </form>
       {% if not adding %}

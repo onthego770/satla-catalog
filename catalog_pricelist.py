@@ -617,6 +617,32 @@ def load(con, state, rows, user, name, photos=None, log=print, choices=None):
     return added, kept, gone
 
 
+def add_by_hand(con, state, sku, name):
+    """Put a catalog item an admin added by hand on a price-list state's page,
+    though no supplier's list holds it (the owner, 2026-12-23: "Yoel wants to
+    add a category, and then items under that category"; his answer on showing
+    them: "Yes, show them"). It goes last, with no price until one is typed on
+    the page (db.set_list_price()), and belongs to no supplier's list (no
+    `list` key in the `extra_<st>` snapshot), so loading a supplier's list
+    leaves it alone. Returns False, changing nothing, when the state already
+    holds the item number."""
+    if not (db.states(con).get(state) or {}).get("price_list"):
+        raise ValueError(f"{state} is not a price-list state (see STATES in the library).")
+    extra = db.snapshot(con, db.extra_source(state))["data"] or {}
+    if sku in extra:
+        return False
+    prices = db.snapshot(con, db.qbo_source(state))["data"] or {}
+    extra[sku] = {"name": name, "ml": None, "bpc": None}
+    prices[sku] = {"price": None, "name": name}
+    # Only the payloads change: the snapshots' "as of" time stays the day the
+    # suppliers' lists were loaded (as db.set_list_price() leaves it).
+    with con:
+        for source, payload in ((db.qbo_source(state), prices), (db.extra_source(state), extra),
+                                (db.inv_source(state), dict.fromkeys(extra))):
+            con.execute("UPDATE live_snapshot SET payload = ? WHERE source = ?", (json.dumps(payload), source))
+    return True
+
+
 # A sheet of card pictures (make_photos()): cells this many points wide and
 # high, so many across and down, each picture inside the middle of its cell.
 _CELL_W, _CELL_H, _SHEET_COLS, _SHEET_ROWS, _CELL_FILL, _SHEET_ZOOM = 300, 400, 4, 3, 0.85, 200

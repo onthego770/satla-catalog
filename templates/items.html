@@ -10,7 +10,8 @@
   <form class="box" method="post" autocomplete="off">
     <input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="action" value="new">
     <h3>Add new item</h3>
-    <p class="meta">For an item that is not on the list below: type its item number (the SKU it has, or will have, in QuickBooks or MMK) and fill in the form that opens. It shows in a state's catalog once that state's QuickBooks or MMK holds the same item number.</p>
+    {% if listed %}<p class="meta">For an item that no supplier's list holds: type an item number for it and fill in the form that opens (category, cut, hechsher and the rest). It shows on the {{ state_name }} catalog page as soon as you save it. <a class="link" href="{{ url_for('admin_choices') }}">Categories, cuts, hechshers and packagings</a></p>
+    {% else %}<p class="meta">For an item that is not on the list below: type its item number (the SKU it has, or will have, in QuickBooks or MMK) and fill in the form that opens. It shows in a state's catalog once that state's QuickBooks or MMK holds the same item number.</p>{% endif %}
     <label class="opt" for="new-sku">Item number</label>
     <div class="srow"><input class="inp" id="new-sku" name="new_sku" maxlength="40" required> <button class="btn pri" type="submit">Add new item</button></div>
   </form>

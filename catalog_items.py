@@ -66,6 +66,26 @@ FIELDS = [
     ("description", "Description", "long", 3000),
 ]
 LABELS = {col: label for col, label, _kind, _n in FIELDS}
+# A price-list (meat) item is not a drink: its form shows only these of FIELDS,
+# then MEAT_FIELDS (the owner, 2026-12-23: meat's fields "may be too complicated
+# and varied to fit into a wine catalog"). Its category is what the page calls
+# the section (his answer the same day: the "Same thing").
+LIST_FIELDS = [f for f in FIELDS if f[0] in ("name", "brand", "category", "size", "upc", "description")]
+# What only a meat item has, kept in `meat_details` beside its products row:
+# (column, label, kind). kind: "choice" (one of the list an admin keeps, see
+# choices()), "check" ('Yes' or blank), "fixed" (one of FRESH_FROZEN).
+MEAT_FIELDS = [
+    ("cut", "Cut", "choice"),
+    ("hechsher", "Hechsher", "choice"),
+    ("beis_yosef", "Beis Yosef", "check"),      # the owner: "any Hechsher can ALSO be Beis Yosef (maybe a checkbox)"
+    ("fresh_frozen", "Fresh / Frozen", "fixed"),
+    ("packaging", "Packaging", "choice"),
+]
+FRESH_FROZEN = ("", "Fresh", "Frozen")
+# The lists an admin keeps (table `meat_choices`): field -> what the page calls
+# one of them. A cut belongs to a category (its `parent`).
+CHOICE_FIELDS = {"category": "category", "cut": "cut", "hechsher": "hechsher", "packaging": "packaging"}
+MAX_CHOICE = 60
 # Fields that offer the values already in use (and still take a new one).
 SUGGESTED = ("brand", "category", "type", "style", "sweetness", "grape", "country",
              "region", "subregion", "abv", "size", "certifier")
@@ -78,8 +98,29 @@ def _columns(con):
 
 
 def _row(con, sku):
+    """The item as save() records it: its products row, plus `meat` (its
+    meat_details, the filled ones only) when it has any."""
     r = db.product(con, sku)
-    return dict(r) if r is not None else None
+    if r is None:
+        return None
+    meat = meat_of(con, sku)
+    return dict(r, meat=meat) if meat else dict(r)
+
+
+def _meat(values):
+    """Meat details as they are stored: the MEAT_FIELDS that hold something."""
+    return {col: v for col, _label, _kind in MEAT_FIELDS if (v := (values or {}).get(col))}
+
+
+def meat_of(con, sku):
+    """A SKU's meat details {column: value}, the filled ones only; {} when none."""
+    r = con.execute("SELECT * FROM meat_details WHERE sku = ?", (sku,)).fetchone()
+    return _meat(dict(r)) if r is not None else {}
+
+
+def meat_all(con):
+    """{sku: meat_of()} for every item that has meat details."""
+    return {r["sku"]: _meat(dict(r)) for r in con.execute("SELECT * FROM meat_details")}
 
 
 def size_ml(text):
@@ -316,12 +357,14 @@ def blank_item(con, sku, scratch=False):
                 size=db._size(inv["ml"]), bottles_per_case=inv["bpc"], bottle_ml=inv["ml"])
 
 
-def clean(form):
+def clean(form, fields=FIELDS):
     """The posted form as ({column: value}, [problems]). Text is trimmed and its
     inner runs of spaces collapsed (the description keeps its line breaks);
-    blank is ''. `bottles_per_case` comes back as a float or None."""
+    blank is ''. `bottles_per_case` comes back as a float or None. `fields`:
+    the fields the form showed (LIST_FIELDS for a price-list item); the others
+    are left out, so merged() keeps what they hold."""
     values, problems = {}, []
-    for col, label, kind, longest in FIELDS:
+    for col, label, kind, longest in fields:
         raw = str(form.get(col) or "")
         if kind == "long":
             text = "\n".join(" ".join(line.split()) for line in raw.splitlines()).strip()
@@ -359,12 +402,159 @@ def merged(before, values):
             after[col] = value
     if after["size"] != before.get("size"):
         after["bottle_ml"] = size_ml(after["size"])
-    if (after["bottles_per_case"], after["bottle_ml"]) != (before.get("bottles_per_case"),
-                                                          before.get("bottle_ml")):
+    if (after.get("bottles_per_case"), after["bottle_ml"]) != (before.get("bottles_per_case"),
+                                                              before.get("bottle_ml")):
         after["pack_source"] = "admin"
     if not after.get("kosher"):
         after["kosher"] = "Yes"            # the owner: "Everything we sell is Kosher"
     return after
+
+
+# --- meat: the lists an admin keeps, and an item's meat details ---------------
+
+def list_skus(con):
+    """The SKUs the price-list states hold (the meat items)."""
+    held = set()
+    for state, info in db.states(con).items():
+        if info.get("price_list"):
+            held |= set(db.snapshot(con, db.inv_source(state))["data"] or {})
+    return held
+
+
+def _list_rows(con):
+    """The catalog rows of the price-list items, each with its `meat` details."""
+    held, meat = list_skus(con), meat_all(con)
+    return [dict(r, meat=meat.get(r["sku"], {})) for r in con.execute("SELECT * FROM products")
+            if r["sku"] in held]
+
+
+def choices(con):
+    """The lists a meat item's form offers, each in the order it was built:
+    {'category': [...], 'cut': {category: [...]}, 'hechsher': [...],
+    'packaging': [...]}. Kept in `meat_choices`, so a category can stand before
+    any item is under it (the owner, 2026-12-23: "Yoel wants to add a category,
+    and then items under that category"); a value some item already holds and
+    the table does not (a section a supplier's list brought) is listed too."""
+    out = {"category": [], "cut": {}, "hechsher": [], "packaging": []}
+    for r in con.execute("SELECT * FROM meat_choices ORDER BY position, rowid"):
+        if r["field"] == "cut":
+            out["cut"].setdefault(r["parent"], []).append(r["value"])
+        elif r["field"] in out:
+            out[r["field"]].append(r["value"])
+    for row in _list_rows(con):
+        cat, meat = row["category"] or "", row["meat"]
+        if cat and cat not in out["category"]:
+            out["category"].append(cat)
+        if meat.get("cut") and meat["cut"] not in out["cut"].get(cat, []):
+            out["cut"].setdefault(cat, []).append(meat["cut"])
+        for field in ("hechsher", "packaging"):
+            if meat.get(field) and meat[field] not in out[field]:
+                out[field].append(meat[field])
+    return out
+
+
+def choice_use(con):
+    """How many price-list items hold each choice: {(field, parent, value): n}."""
+    use = {}
+    for row in _list_rows(con):
+        cat, meat = row["category"] or "", row["meat"]
+        for key in (("category", "", cat), ("cut", cat, meat.get("cut")),
+                    ("hechsher", "", meat.get("hechsher")), ("packaging", "", meat.get("packaging"))):
+            if key[2]:
+                use[key] = use.get(key, 0) + 1
+    return use
+
+
+def _choice(con, field, parent, value, taken_ok=None):
+    """A typed choice, checked: (field, parent, value). Raises ValueError with
+    a sentence for the page."""
+    value, parent = " ".join(str(value or "").split()), " ".join(str(parent or "").split())
+    if field not in CHOICE_FIELDS:
+        raise ValueError("That list does not exist.")
+    have = choices(con)
+    if field == "cut":
+        if parent not in have["category"]:
+            raise ValueError("Choose the category the cut belongs to.")
+        mine = have["cut"].get(parent, [])
+    else:
+        parent, mine = "", have[field]
+    if not value or len(value) > MAX_CHOICE:
+        raise ValueError(f"Type a name of at most {MAX_CHOICE} characters.")
+    if any(v.casefold() == value.casefold() and v != taken_ok for v in mine):
+        raise ValueError(f"{value} is already on the list.")
+    return field, parent, value
+
+
+def _store_choice(con, field, parent, value):
+    con.execute("INSERT OR IGNORE INTO meat_choices (field, parent, value, position) VALUES (?,?,?,"
+                "(SELECT COALESCE(MAX(position), 0) + 1 FROM meat_choices))", (field, parent, value))
+
+
+def add_choice(con, field, value, parent=""):
+    """Put a new category, cut (under the category `parent`), hechsher or
+    packaging on its list. Returns the value as stored; ValueError when it is
+    blank, too long or already there."""
+    field, parent, value = _choice(con, field, parent, value)
+    with con:
+        _store_choice(con, field, parent, value)
+    return value
+
+
+def rename_choice(con, field, old, new, user, parent=""):
+    """Rename a choice everywhere: on its list and on every item that holds it
+    (each through save(), so it is in Item history). Renaming a category takes
+    its cuts along. Returns the number of items changed."""
+    field, parent, new = _choice(con, field, parent, new, taken_ok=old)
+    rows = _list_rows(con)
+    with con:
+        _store_choice(con, field, parent, old)          # one that only items held
+        con.execute("UPDATE meat_choices SET value = ? WHERE field = ? AND parent = ? AND value = ?",
+                    (new, field, parent, old))
+        if field == "category":
+            con.execute("UPDATE meat_choices SET parent = ? WHERE field = 'cut' AND parent = ?", (new, old))
+    changed = 0
+    for row in rows:
+        if field == "category":
+            after = dict(row, category=new) if row["category"] == old else None
+        elif row["meat"].get(field) == old and (field != "cut" or (row["category"] or "") == parent):
+            after = dict(row, meat=dict(row["meat"], **{field: new}))
+        else:
+            after = None
+        if after is not None and save(con, row["sku"], after, user, "edit"):
+            changed += 1
+    return changed
+
+
+def remove_choice(con, field, value, parent=""):
+    """Take a choice no item holds off its list (a category: with its cuts).
+    ValueError while an item still holds it."""
+    parent = parent if field == "cut" else ""
+    use = choice_use(con)
+    if use.get((field, parent, value)) or (field == "category" and any(
+            k[0] == "cut" and k[1] == value for k in use)):
+        raise ValueError(f"{value} is still on some items. Move them first.")
+    with con:
+        con.execute("DELETE FROM meat_choices WHERE field = ? AND parent = ? AND value = ?",
+                    (field, parent, value))
+        if field == "category":
+            con.execute("DELETE FROM meat_choices WHERE field = 'cut' AND parent = ?", (value,))
+
+
+def clean_meat(con, form, category):
+    """The meat part of the posted form as ({column: value}, [problems]): a
+    choice must be on its list, a cut on the list of the item's `category`."""
+    have, meat, problems = choices(con), {}, []
+    for col, label, kind in MEAT_FIELDS:
+        text = " ".join(str(form.get("meat_" + col) or "").split())
+        allowed = (("", "Yes") if kind == "check" else FRESH_FROZEN if kind == "fixed" else
+                   ["", *(have["cut"].get(category, []) if col == "cut" else have[col])])
+        if text not in allowed:
+            problems.append(f"{text} is not a cut of {category or 'an item with no category'}. Choose one "
+                            "of its cuts, or add the cut on the lists page." if col == "cut" else
+                            f"{label}: {text} is not on the list.")
+            text = ""
+        meat[col] = text
+    return _meat(meat), problems
 
 
 # --- photos --------------------------------------------------------------------
@@ -443,7 +633,9 @@ def save(con, sku, after, user, action, photos=KEEP, undoes=None):
     None when nothing changed.
 
     `after` is the whole products row the SKU should have (a dict with every
-    column), or None to take the SKU out of the catalog. `photos` is KEEP, or
+    column), or None to take the SKU out of the catalog. Its `meat` key, when
+    given, is the item's meat details (MEAT_FIELDS; {} = none); left out, the
+    item keeps the meat details it has. `photos` is KEEP, or
     {kind: bytes} to replace the photos ({} removes them); deleting an item
     always puts its photos aside. `user` is the signed-in user's row; `action`
     is 'add', 'edit', 'delete' or 'undo'.
@@ -459,7 +651,10 @@ def save(con, sku, after, user, action, photos=KEEP, undoes=None):
         if not photos and not has_photo:
             photos = KEEP                       # nothing to remove
     if after is not None:
-        after = dict(after, sku=sku)
+        meat = _meat(after["meat"] if "meat" in after else (before or {}).get("meat"))
+        after = {k: v for k, v in dict(after, sku=sku).items() if k != "meat"}
+        if meat:
+            after["meat"] = meat
         if photos is not KEEP:                  # a new cache key, never one used before
             after["photo_v"] = max(int(time.time()), ((before or {}).get("photo_v") or 0) + 1)
     if after == before and photos is KEEP:
@@ -488,6 +683,11 @@ def save(con, sku, after, user, action, photos=KEEP, undoes=None):
             cols = _columns(con)
             con.execute(f"INSERT INTO products ({', '.join(cols)}) "
                         f"VALUES ({', '.join('?' * len(cols))})", [after.get(c) for c in cols])
+        con.execute("DELETE FROM meat_details WHERE sku = ?", (sku,))
+        if after is not None and after.get("meat"):
+            meat = after["meat"]
+            con.execute(f"INSERT INTO meat_details (sku, {', '.join(meat)}) "
+                        f"VALUES (?, {', '.join('?' * len(meat))})", [sku, *meat.values()])
         if photos is not KEEP:
             _replace_photos(sku, change_id, photos)
     export_file(con)
@@ -516,6 +716,8 @@ def undo(con, change_id, user):
         raise ValueError(f"{c['sku']} has been changed again since then. "
                          "Undo the later change first.")
     before = json.loads(c["before"]) if c["before"] else None
+    if before is not None:
+        before["meat"] = before.get("meat") or {}       # exactly as it was: none then, none now
     photos = _kept_photos(change_id) if c["photo"] else KEEP
     return save(con, c["sku"], before, user, "undo", photos=photos, undoes=change_id)
 
@@ -546,6 +748,10 @@ def changes(con, limit=200):
             for col, label, _kind, _n in FIELDS:
                 if (before.get(col) or "") != (after.get(col) or ""):
                     what.append(f"{label}: {_text(before.get(col))} → {_text(after.get(col))}")
+            was, now = before.get("meat") or {}, after.get("meat") or {}
+            for col, label, _kind in MEAT_FIELDS:
+                if was.get(col) != now.get(col):
+                    what.append(f"{label}: {_text(was.get(col))} → {_text(now.get(col))}")
         if c["photo"] and after is not None and before is not None:
             what.append("Photo removed." if c["photo"] == 2 else
                         "Photo replaced." if _history_dir(c["id"]).exists() else "Photo added.")

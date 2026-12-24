@@ -40,7 +40,7 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - The library is `~/python/qbo_scripts`: `qbo_mmk_salesorder.py` (as `qbo`), `mmk_common.py` (as `mc`), `mmk_data.py`, `fl_sales.py`, `mail_remit.py`, `mail_send.py`, `invoice_pdf.py`. Read its `CLAUDE.md` and the matching `.claude/rules/*.md` before using or changing a module.
 - Always take a QuickBooks client from `qbo.qbo_client(path)`. Read-only QuickBooks and MMK calls are always allowed, every company.
 - The states live in ONE place, `STATES` in `mmk_common.py` (Illinois, Florida, MEAT; each row's inventory system, QuickBooks company, order address, flags). Adding a state is a row there. NEVER name a state or an address in the site's code.
-- A web page never waits on QuickBooks, with two exceptions that run as a separate short `manage.py` process: the invoice PDF / email and the customer Refresh button.
+- A web page never waits on QuickBooks, with three exceptions that run as a separate short `manage.py` process: the invoice PDF / email, the customer Refresh button and the Dashboard's "Refresh now" (the P&L and balance sheet only; never MMK).
 
 ## Where data lives
 "QBO will be read for invoicing. MMK will be read for QTY on HAND. Our Catalog.db will hold all the item data." (2026-11-13)
@@ -48,8 +48,9 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - Illinois: inventory from MMK, customers and invoices from QuickBooks Illinois. Never read customers or orders from MMK (KOVAL's are there). Never add a product from QuickBooks alone.
 - Florida: everything from QuickBooks Florida. It also shows active QuickBooks items with no catalog entry ("Not in catalog"), unless hidden.
 - MEAT: a price list, not an inventory (`inventory: "list"`); customers and invoices from the Meat QuickBooks, admins only; no orders.
+- A meat item's own fields (cut, hechsher, Beis Yosef, fresh / frozen, packaging) are in `meat_details`, saved through `catalog_items.save()` under the row's `meat` key; its Category is the page's section. The lists behind them (`meat_choices`) are kept by admins on Admin > Add items > Lists; an item added by hand on the MEAT tab shows at once (`catalog_pricelist.add_by_hand()`).
 - A catalog entry serves every state whose inventory holds its SKU. A photo belongs to the SKU.
-- Hidden means hidden everywhere; a delete also hides the item.
+- Hidden means hidden everywhere; a delete also hides the item. One exception he asked for (2026-12-17): the customer page's "What they buy" lists hidden and gone items the customer bought, as "Discontinued", behind its tick box only.
 - The refresh keeps two years of invoices for the pages and EVERY invoice in `qbo_invoice_history`, from which nothing is ever removed.
 
 ## Rules of the site
@@ -63,6 +64,8 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - An OUT item is marked, not blocked. A customer whose SPIRITS field says No is not offered spirits and cannot order them; blank counts as Yes.
 - Orders are emailed to the state's `order_email` with a copy to the salesman. An invoice email goes to the customer only.
 - KOVAL products (MMK only) show stock, have no price and cannot be ordered.
+- Admin > Dashboard: the Sales card and money box for each state, KOVAL (sales and its profit and loss, his definitions of 2026-12-17) and all of Satla; `static/salescard.js` draws every Sales card. Each money box there ends with the company's P&L from QuickBooks' own report (`qbo.fetch_profit_and_loss()`, stored by the refresh); KOVAL's accounts and its share of the tax and MMK payments are taken out of the company that carries it (`insight.company_pnl()`). Under it, the company's balance sheet of today (`qbo.fetch_balance_sheet()`, `insight.balance()`); KOVAL has none.
+- KOVAL's sales totals are stored for an admin Dashboard only (table `mmk_koval_orders`, no customer names; `catalog_live.refresh_channel()`): the one exception (2026-12-17) to "no KOVAL customers or orders on the site". The refresh never triggers an MMK login.
 - ABV: the rule of 2026-11-18 (see the history) decides between QuickBooks Illinois, Florida and the catalog. Compare any figure from a store page with QuickBooks before saving it.
 
 ## Catalog items and photos

@@ -52,29 +52,40 @@ document.querySelectorAll("form.fresh").forEach(f => f.addEventListener("submit"
   update();
 })();
 
-/* "What they buy": a search box that narrows the list (the owner, 2026-12-17).
+/* "What they buy" (the owner, 2026-12-17). The page holds every row; this shows
+   the first 8 with a "Show all" button, a search box that narrows the list, and
+   a tick box that adds the discontinued items (what the state no longer lists).
    Each row carries its words in data-hay (name, item number, brand, grape,
    country, region, category, size, status); every word typed must match, as on
-   the catalog. While something is typed the whole list is searched, the
-   products behind "Show all" included. */
+   the catalog. While something is typed the whole list is searched. The place
+   number counts the rows in play: with the discontinued ones when they are shown. */
 (function () {
-  const q = document.getElementById("bq");
-  if (!q) return;
-  const {norm, wordsMatch} = window.Satla;
-  const rows = [...q.closest(".box").querySelectorAll(".brow")];
-  const more = document.getElementById("bmore"), none = document.getElementById("bqnone");
-  rows.forEach(r => { r.hay = norm(r.dataset.hay); });
-  let wasOpen = false, finding = false;
+  const box = document.getElementById("buys");
+  if (!box) return;
+  const {norm, wordsMatch, load, save} = window.Satla;
+  const q = document.getElementById("bq"), gone = document.getElementById("bgone");
+  const more = document.getElementById("bmore"), note = document.getElementById("bqnone");
+  const rows = [...box.querySelectorAll(".brow")], FIRST = 8, GKEY = "satla.buys.gone";
+  rows.forEach(r => { r.hay = norm(r.dataset.hay); r.old = r.classList.contains("gone"); r.rk = r.querySelector(".rk"); r.own = r.rk.textContent; });
+  let all = false;
+  if (gone) gone.checked = !!load(GKEY);       /* kept for the browser tab, from customer to customer */
   function run() {
-    const on = q.value.trim() !== "";
-    if (on && !finding) wasOpen = more.open;
-    if (on) more.open = true; else if (finding) more.open = wasOpen;
-    finding = on;
-    more.classList.toggle("finding", on);
-    let n = 0;
-    rows.forEach(r => { r.hidden = on && !wordsMatch(r.hay, q.value); if (!r.hidden) n++; });
-    none.hidden = n > 0;
+    const on = q.value.trim() !== "", withGone = !!(gone && gone.checked);
+    const hit = rows.filter(r => !on || wordsMatch(r.hay, q.value));
+    const list = hit.filter(r => withGone || !r.old), cut = on || all ? list.length : FIRST;
+    rows.forEach(r => { r.hidden = true; });
+    list.forEach((r, i) => { r.hidden = i >= cut; r.rk.textContent = withGone ? r.rk.dataset.all : r.own; });
+    more.hidden = on || list.length <= FIRST;
+    more.textContent = all ? "Show the first " + FIRST + " only" : "Show all " + list.length + " products";
+    /* a search that matches discontinued items while they are not shown says so */
+    const held = hit.length - list.length;
+    const tick = held ? '<button class="link" type="button" id="bheld">' + held + (list.length ? " more in" : " in") + " discontinued items</button>" : "";
+    note.hidden = list.length > 0 && !(on && held);
+    note.innerHTML = on ? (list.length ? tick : "No product they " + (withGone ? "ever bought" : "buy today") + " matches. " + (tick || "Change the search.")) : "Everything this customer bought is discontinued. " + tick;
   }
   q.addEventListener("input", run);
+  more.addEventListener("click", () => { all = !all; run(); });
+  if (gone) gone.addEventListener("change", () => { save(GKEY, gone.checked); run(); });
+  note.addEventListener("click", e => { if (e.target.id === "bheld") { gone.checked = true; save(GKEY, true); run(); } });
   window.addEventListener("pageshow", run);   /* Back keeps what was typed */
 })();

@@ -44,6 +44,19 @@ RULES = {
     "inactive_days": 730,     # Inactive customer: owes nothing and no order for 2 years
                               # (keep under the days of invoices the site stores)
     "asks": 3, "winbacks": 3, "gaps": 3, "new": 2,     # how many of each are shown
+    # What Satla keeps on a channel it handles for a supplier (KOVAL; the owner,
+    # 2026-12-17: "per-case-handling at $8/case for 2026, and $6/case for 2027
+    # with $10K minimum monthly charge"): {year: (per case, the month's
+    # minimum)}; a later year goes by the last one written here.
+    "channel_fee": {2026: (8.00, 0.0), 2027: (6.00, 10000.0)},
+    # Where the handled channel sits in the books of the company that carries
+    # it (QuickBooks Illinois, found 2026-12-18): its sales and its cost have
+    # accounts of their own; its Illinois tax and its warehouse fees are paid
+    # together with Satla's own, the month AFTER the sales, into these two.
+    "channel_accounts": {"income": "KOVAL Sales", "cogs": "Koval COGS",
+                         "tax": "Excise Tax RL-26", "mmk": "Storage - Distribution"},
+    # The account QuickBooks keeps the stock on hand in (every company's).
+    "inventory_account": "Inventory Asset",
 }
 
 OVERDUE, DUE, LAPSED, OK = "overdue", "due", "lapsed", "ok"
@@ -289,7 +302,203 @@ def sales(orders, ids, today):
     }
 
 
-def brief(bk, cid, products, today):
+def performance(orders, ids, today):
+    """Each customer's sales of the last 12 months against the 12 months before
+    (the owner, 2026-12-17: "the account performance for the last 12 months as
+    compared to the previous 12 months", for each customer on the customers
+    list): {customer_id: {now, before, change}}.
+
+    A sale is an invoice's total on the invoice's day, as in sales(). The 12
+    months are RULES['window_days'], the same window the selling help uses;
+    `change` is in whole percent, None when the earlier 12 months had no sale.
+    A customer with no sale in either period is left out. `orders` is
+    book()['orders']."""
+    win = today - timedelta(days=RULES["window_days"])
+    before = win - timedelta(days=RULES["window_days"])
+    out = {}
+    for cid in ids:
+        now = sum(t for d, t, _b, _n in orders.get(cid, ()) if win < d <= today)
+        was = sum(t for d, t, _b, _n in orders.get(cid, ()) if before < d <= win)
+        if now > 0.004 or was > 0.004:
+            out[cid] = {"now": round(now, 2), "before": round(was, 2),
+                        "change": _change(now, was)}
+    return out
+
+
+def channel_fee(year, cases):
+    """What Satla keeps for a month's cases of a handled channel
+    (RULES['channel_fee']): cases x the year's fee, never under the year's
+    monthly minimum. The minimum counts from the first day of the month (the
+    owner, 2026-12-17: "let's go with 10K")."""
+    fees = RULES["channel_fee"]
+    rate, least = fees[max(y for y in fees if y <= year)] if year >= min(fees) else fees[min(fees)]
+    return round(max(cases * rate, least), 2)
+
+
+def channel_months(orders, closed, estimates, today):
+    """A handled channel's profit and loss by month (KOVAL; the owner,
+    2026-12-17: "Sales == Total Sales. Expenses == MMK and IL/Cook/Chicago
+    Taxes. Profit = per-case-handling ... So, COGS == Sales - Expenses -
+    per-case handling"), from the channel's first order to this month:
+
+      [{month 'YYYY-MM', label, sales, city_tax, il_tax, il_estimate, mmk,
+        cases, profit, cogs, settled}]
+
+    `orders`     [(day, cases, total, invoice_total)]: `total` the products,
+                 `invoice_total` with the tax lines.
+    `closed`     {month: {cases, il_tax, mmk}}, each key only when known: the
+                 month's reconciled cases and Illinois tax, and the supplier
+                 warehouse's fees for that month's OWN statement.
+    `estimates`  {month: {cases, il_tax}}: what the warehouse's depletions
+                 report shows as sold in the month and the Illinois tax on it.
+
+    sales     the invoice totals, tax lines included ("Sales include tax").
+    city_tax  the tax lines on the invoices: Cook and Chicago ("Let's just go
+              with what's on the invoices").
+    il_tax    the reconciled figure; before the month is reconciled, the
+              estimate's tax PER CASE x the month's cases (`il_estimate`
+              True); None when there is neither.
+    mmk       the month's own statement; None until it is in.
+    cases     the reconciled count; before that, the cases delivered (a
+              pickup, a negative order, is not taken off).
+    profit    channel_fee(); cogs = sales - city_tax - il_tax - mmk - profit,
+              with a figure not known yet counted as 0 (`settled` False)."""
+    by = {}
+    for day, cases, total, invoice_total in orders:
+        m = by.setdefault(day.strftime("%Y-%m"), [0.0, 0.0, 0.0])
+        m[0] += invoice_total
+        m[1] += invoice_total - total
+        m[2] += max(cases, 0.0)
+    if not by:
+        return []
+    out, (year, month) = [], map(int, min(by).split("-"))
+    while (year, month) <= (today.year, today.month):
+        key = f"{year}-{month:02d}"
+        sales, city, cases = by.get(key, (0.0, 0.0, 0.0))
+        known, guess = closed.get(key, {}), estimates.get(key, {})
+        if known.get("cases") is not None:
+            cases = known["cases"]
+        il, estimated = known.get("il_tax"), False
+        if il is None and (guess.get("cases") or 0) > 0:
+            il, estimated = guess["il_tax"] / guess["cases"] * cases, True
+        mmk, profit = known.get("mmk"), channel_fee(year, cases)
+        out.append({
+            "month": key, "label": calendar.month_name[month] + " " + str(year),
+            "sales": round(sales, 2), "city_tax": round(city, 2),
+            "il_tax": None if il is None else round(il, 2), "il_estimate": estimated,
+            "mmk": None if mmk is None else round(mmk, 2), "cases": round(cases, 2),
+            "profit": profit,
+            "cogs": round(sales - city - (il or 0.0) - (mmk or 0.0) - profit, 2),
+            "settled": il is not None and not estimated and mmk is not None})
+        year, month = (year, month + 1) if month < 12 else (year + 1, 1)
+    return out
+
+
+def company_pnl(report, today, channel=None):
+    """A company's profit and loss for this month and for the year so far,
+    from its own books (the owner, 2026-12-18: "under the Past Due, can you
+    put a line, and then a P&L statement?"):
+
+      {'month': {income, cogs, gross, expenses, other, net}, 'ytd': {...},
+       'without': what was taken out for the channel, in the same two parts,
+                  {income, cogs, tax, mmk}; absent when nothing was}
+
+    `report` is the stored QuickBooks Profit and Loss by month (the library's
+    fetch_profit_and_loss()); None gives None. `other` is other income less
+    other expenses; net = QuickBooks' Net Income.
+
+    `channel` (the months of channel_months()) is given for every company; it
+    changes only the one whose books hold RULES['channel_accounts'] (the
+    owner, 2026-12-18: "IL box, exclude Koval Sales / Koval COGS / MMK Fees
+    (Koval) / IL COOK CHI Taxes (exclude Koval)"). Taken out of that company:
+    the channel's sales account and its cost account, whole; and from the
+    expenses, month by month, the channel's Illinois tax and warehouse fees
+    of the month BEFORE (the books carry them when they are paid), never more
+    than the month's amount in the account they are paid into. Cook and
+    Chicago tax is not taken out: the books show no account it is paid into."""
+    if not report or not report.get("months"):
+        return None
+    months, groups, accounts = report["months"], report["groups"], report["accounts"]
+    n, names = len(months), RULES["channel_accounts"]
+
+    def line(key):
+        return list(groups.get(key) or [0.0] * n)
+
+    def account(key):
+        return list(accounts.get(names[key]) or [0.0] * n)
+
+    out = {k: [0.0] * n for k in ("income", "cogs", "tax", "mmk")}
+    if channel and names["income"] in accounts:
+        owed = {m["month"]: m for m in channel}
+        out["income"], out["cogs"] = account("income"), account("cogs")
+        tax, mmk = account("tax"), account("mmk")
+        for i, month in enumerate(months):
+            year, mon = map(int, month.split("-"))
+            before = owed.get(f"{year}-{mon - 1:02d}" if mon > 1 else f"{year - 1}-12")
+            if before:
+                out["tax"][i] = max(0.0, min(before["il_tax"] or 0.0, tax[i]))
+                out["mmk"][i] = max(0.0, min(before["mmk"] or 0.0, mmk[i]))
+    income = [a - b for a, b in zip(line("Income"), out["income"])]
+    cogs = [a - b for a, b in zip(line("COGS"), out["cogs"])]
+    expenses = [a - t - m for a, t, m in zip(line("Expenses"), out["tax"], out["mmk"])]
+    other = line("NetOtherIncome")
+    this = months.index(today.strftime("%Y-%m")) if today.strftime("%Y-%m") in months else None
+
+    def part(pick):
+        i, c, e, o = (round(pick(v), 2) for v in (income, cogs, expenses, other))
+        return {"income": i, "cogs": c, "gross": round(i - c, 2), "expenses": e,
+                "other": o, "net": round(i - c - e + o, 2)}
+
+    def one(v):
+        return v[this] if this is not None else 0.0
+
+    result = {"month": part(one), "ytd": part(sum)}
+    if any(any(v) for v in out.values()):
+        result["without"] = {"month": {k: round(one(v), 2) for k, v in out.items()},
+                             "ytd": {k: round(sum(v), 2) for k, v in out.items()}}
+    return result
+
+
+BALANCE_LINES = ("cash", "receivable", "inventory", "other_assets", "assets",
+                 "payable", "cards", "loans", "debts", "equity")
+
+
+def balance(report):
+    """Where a company stands on the day of its stored Balance Sheet (the
+    owner, 2026-12-18, asked for it under each profit and loss): the lines of
+    BALANCE_LINES. `report` is the library's fetch_balance_sheet(); None gives
+    None. Every figure is QuickBooks' own: cash = its bank accounts,
+    receivable = what customers owe, inventory = RULES['inventory_account'],
+    other_assets = the rest of the assets (the balances between the companies
+    are here), payable = what suppliers are owed, cards = credit cards, loans
+    = every other debt (lines of credit, loans, due to the owners), equity =
+    what is left: assets - debts."""
+    if not report or "TotalAssets" not in report.get("groups", {}):
+        return None
+    g, accounts = report["groups"], report["accounts"]
+    cash, owed = g.get("BankAccounts", 0.0), g.get("AR", 0.0)
+    stock = accounts.get(RULES["inventory_account"], 0.0)
+    assets, debts = g["TotalAssets"], g.get("Liabilities", 0.0)
+    payable, cards = g.get("AP", 0.0), g.get("CreditCards", 0.0)
+    out = {"cash": cash, "receivable": owed, "inventory": stock,
+           "other_assets": assets - cash - owed - stock, "assets": assets,
+           "payable": payable, "cards": cards, "loans": debts - payable - cards,
+           "debts": debts, "equity": assets - debts}
+    return {k: round(v, 2) for k, v in out.items()}
+
+
+def channel_pnl(month):
+    """One part of channel_months() (a month, or a year's totals) in the lines
+    of company_pnl(): its sales as income, what is left for the goods as the
+    cost, its taxes and warehouse fees as the expenses, and what Satla keeps
+    as the net."""
+    expenses = month["city_tax"] + (month["il_tax"] or 0.0) + (month["mmk"] or 0.0)
+    return {"income": month["sales"], "cogs": month["cogs"],
+            "gross": round(month["sales"] - month["cogs"], 2),
+            "expenses": round(expenses, 2), "other": 0.0, "net": month["profit"]}
+
+
+def brief(bk, cid, products, today, history=None):
     """Everything the customer page shows about what to sell to one customer.
 
     `bk` is book() for the customer's state; `products` is {sku: {...}} for the
@@ -302,6 +511,19 @@ def brief(bk, cid, products, today):
       figures   last order, usual gap and status; sales this year to date and
                 the same days last year; products bought lately; open invoices
       bought    every product bought in the last 12 months, best seller first
+                (what the asks, the gaps and "new" go by)
+      ever      every product the customer EVER bought, best seller of all
+                time first (the customer page's list; the owner, 2026-12-17:
+                "all time instead of 12 months"): the same records as `bought`
+                with `cases_ever` and its own `rank`. `history` is this
+                customer's buys from every invoice, {sku: {day: cases}}
+                (book() of the customer's whole history); without it, the
+                book's own stored invoices stand for "ever".
+                A product marked `gone` in `products` (one the state no
+                longer lists: discontinued) is in `ever` only, marked `gone`:
+                it takes no part in `bought` or in anything suggested. `rank`
+                counts the listed products only (None for a gone one),
+                `rank_all` counts them all.
       winbacks  bought well, then stopped (LAPSED)
       gaps      carried by similar customers, not by this one
       peers     {n, similar}: how many customers `gaps` compares with, and
@@ -312,7 +534,7 @@ def brief(bk, cid, products, today):
                 ordered now, at their usual quantity (New Order starts from it)
     A product that cannot be ordered, is out of stock or is barred to this
     customer is never suggested
-    (winbacks, gaps, new, asks, due); `bought` shows it all the same.
+    (winbacks, gaps, new, asks, due); `bought` and `ever` show it all the same.
     """
     R = RULES
     mine = bk["buys"].get(cid, {})
@@ -329,28 +551,45 @@ def brief(bk, cid, products, today):
                 and not p.get("barred"))
 
     # --- every product this customer bought, with its own rhythm --------------
-    known = []
-    for sku, by_day in mine.items():
-        p = products.get(sku)
-        if p is None:                       # QuickBooks holds old items the state no longer sells
-            continue
+    def record(sku, by_day):
+        p = products[sku]
         days = sorted(by_day)
         since = max(0, (today - days[-1]).days)
         own = rhythm(days)
         cycle = own or my_cycle
-        known.append({
+        return {
             "sku": sku, "name": p["name"], "p": p,
             "cases": sum(q for d, q in by_day.items() if d > win),
             "cases_before": sum(q for d, q in by_day.items() if before < d <= win),
             "cases_all": sum(by_day.values()),
             "first": days[0], "last": days[-1], "since": since, "times": len(days),
             "qty": _usual(list(by_day.values())), "cycle": cycle, "own_cycle": own is not None,
-            "status": status(since, cycle), "sellable": sellable(sku)})
+            "status": status(since, cycle), "sellable": sellable(sku)}
+    # QuickBooks holds old items the state no longer sells: they are left out
+    known = [record(sku, by_day) for sku, by_day in mine.items()
+             if sku in products and not products[sku].get("gone")]
     bought = sorted((m for m in known if m["cases"] > 0),
                     key=lambda m: (-m["cases"], m["name"].casefold()))
     for i, m in enumerate(bought, 1):
         m["rank"] = i
     top = bought[:R["top"]]
+
+    # --- everything the customer ever bought (the customer page's list) -------
+    # A product bought inside the stored invoices keeps the record the asks go
+    # by (the same rhythm, usual quantity and status); an older one gets its
+    # own from the days it was bought.
+    by_sku = {m["sku"]: m for m in known}
+    ever = []
+    for sku, by_day in {**mine, **(history or {})}.items():
+        if sku in products:
+            ever.append({**(by_sku.get(sku) or record(sku, by_day)),
+                         "cases_ever": sum(by_day.values()), "first": min(by_day),
+                         "gone": bool(products[sku].get("gone"))})
+    ever.sort(key=lambda m: (-m["cases_ever"], m["name"].casefold()))
+    listed = 0
+    for i, m in enumerate(ever, 1):
+        listed += not m["gone"]
+        m["rank"], m["rank_all"] = (None if m["gone"] else listed), i
 
     winbacks = sorted(
         (m for m in known if m["status"] == LAPSED and m["sellable"]
@@ -415,7 +654,7 @@ def brief(bk, cid, products, today):
         fit = 0
         if grape.casefold() in top_grape:
             rank, word = top_grape[grape.casefold()]
-            fit, why = 2, f"{word} is their #{rank} seller."
+            fit, why = 2, f"{word} is their #{rank} seller of the last 12 months."
         elif brand.casefold() in my_brands:
             n = my_brands[brand.casefold()]
             fit, why = 1, f"They already buy {n} {brand} product{'' if n == 1 else 's'}."
@@ -430,7 +669,7 @@ def brief(bk, cid, products, today):
 
     # --- what to ask for today ------------------------------------------------
     def reorder(m):
-        text = f"Their #{m['rank']} seller."
+        text = f"Their #{m['rank']} seller of the last 12 months."
         if m["cycle"]:
             text += (f" Usually every {span(m['cycle'])}; it has been {span(m['since'])}.")
         return {"kind": "reorder", "sku": m["sku"], "qty": m["qty"],
@@ -476,5 +715,5 @@ def brief(bk, cid, products, today):
         "open": len(unpaid),
         "open_oldest": max(0, (today - min(d for d, _b in unpaid)).days) if unpaid else None,
     }
-    return {"figures": figures, "bought": bought, "winbacks": winbacks, "gaps": gaps,
+    return {"figures": figures, "bought": bought, "ever": ever, "winbacks": winbacks, "gaps": gaps,
             "peers": {"n": len(peers), "similar": similar}, "new": new, "asks": asks, "due": due}

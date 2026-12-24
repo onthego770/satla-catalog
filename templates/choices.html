@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set section = 'admin' %}{% set admin_page = 'items' %}
+{% block title %}Lists · Satla Spirits{% endblock %}
+{% macro row(field, value, parent='') %}
+    {% set n = use.get((field, parent, value), 0) %}
+    <div class="rowline">
+      <form method="post" class="rowbtn"><input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="action" value="rename"><input type="hidden" name="field" value="{{ field }}"><input type="hidden" name="parent" value="{{ parent }}"><input type="hidden" name="value" value="{{ value }}">
+        <input class="inp" name="new" value="{{ value }}" maxlength="{{ longest }}" required aria-label="Name of {{ value }}">
+        <span class="meta">{{ n }} {{ 'item' if n == 1 else 'items' }}</span>
+        <span class="end"><button class="btn sm" type="submit">Rename</button></span></form>
+      {% if not n and not (field == 'category' and choices['cut'].get(value)) %}<form method="post"><input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="field" value="{{ field }}"><input type="hidden" name="parent" value="{{ parent }}"><input type="hidden" name="value" value="{{ value }}"><button class="btn sm" type="submit" aria-label="Remove {{ value }}">Remove</button></form>{% endif %}
+    </div>
+{% endmacro %}
+{% macro add(field, what, parent='') %}
+    <form method="post" class="srow" autocomplete="off"><input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="action" value="add"><input type="hidden" name="field" value="{{ field }}"><input type="hidden" name="parent" value="{{ parent }}">
+      <input class="inp" name="value" maxlength="{{ longest }}" required placeholder="New {{ what }}" aria-label="New {{ what }}{% if parent %} under {{ parent }}{% endif %}"> <button class="btn sm" type="submit">Add {{ what }}</button></form>
+{% endmacro %}
+{% block body %}
+<main class="wrap"><div class="pad">
+  {% include "_admin_nav.html" %}
+  <div><a class="link" href="{{ url_for('admin_items') }}">‹ Add items</a></div>
+  <h2 class="title">Lists: {{ state_name }}</h2>
+  {% if note %}<p class="okbox" role="status">{{ note }}</p>{% endif %}
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <p class="meta">What an item's form offers. Add a category first, then add items under it on Add items. Renaming changes every item that holds the name. Only a name no item holds can be removed.</p>
+  <div class="box"><h3>Categories and their cuts</h3>
+    {% for cat in choices['category'] %}
+    <div class="list">{{ row('category', cat) }}</div>
+    <div class="sub">
+      {% if choices['cut'].get(cat) %}<div class="list">{% for cut in choices['cut'][cat] %}{{ row('cut', cut, cat) }}{% endfor %}</div>{% endif %}
+      {{ add('cut', 'cut', cat) }}
+    </div>
+    {% else %}<div class="empty">No categories yet.</div>
+    {% endfor %}
+    {{ add('category', 'category') }}
+  </div>
+  <div class="box"><h3>Hechsher</h3>
+    <div class="list">{% for v in choices['hechsher'] %}{{ row('hechsher', v) }}{% endfor %}</div>
+    {{ add('hechsher', 'hechsher') }}
+    <p class="meta">Beis Yosef is a tick box on the item, beside whichever hechsher it has.</p>
+  </div>
+  <div class="box"><h3>Packaging</h3>
+    <div class="list">{% for v in choices['packaging'] %}{{ row('packaging', v) }}{% endfor %}</div>
+    {{ add('packaging', 'packaging') }}
+  </div>
+</div></main>
+{% endblock %}

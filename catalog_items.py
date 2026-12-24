@@ -236,6 +236,24 @@ def clean_sku(text):
     return sku
 
 
+NEW_SKU = "ITEM-{:04d}"            # the number given to an item saved without one
+
+
+def new_sku(con):
+    """An item number for an item an admin saved without typing one (the owner,
+    2026-12-24: "see it without committing to an actual SKU ID"): the first of
+    ITEM-0001, ITEM-0002 ... that no catalog entry, no state's inventory and no
+    earlier change (a deleted item) has used, whatever the capitals."""
+    used = {r["sku"].casefold() for r in con.execute("SELECT sku FROM products")}
+    used |= {r["sku"].casefold() for r in con.execute("SELECT DISTINCT sku FROM product_changes")}
+    for state in db.states(con):
+        used |= {sku.casefold() for sku in db.snapshot(con, db.extra_source(state))["data"] or {}}
+    n = 1
+    while NEW_SKU.format(n).casefold() in used:
+        n += 1
+    return NEW_SKU.format(n)
+
+
 def not_in_inventory(con):
     """Catalog products that no state's inventory holds: they show in no state's
     catalog (an item added from scratch before QuickBooks or MMK had it)."""

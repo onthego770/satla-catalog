@@ -1,11 +1,13 @@
 {% extends "base.html" %}
 {% set section = 'admin' %}
-{% block title %}{{ 'Add' if adding else 'Edit' }} {{ p['sku'] }} · Satla Spirits{% endblock %}
+{% block title %}{{ 'Add' if adding else 'Edit' }} {{ 'new item' if draft else p['sku'] }} · Satla Spirits{% endblock %}
 {% block body %}
 <main class="wrap"><div class="pad">
   <div><a class="link" href="{{ url_for('product', sku=p['sku']) if shown else url_for('admin_items') }}">‹ Back without saving</a></div>
-  <h2 class="title">{{ 'Add to catalog' if adding else 'Edit item' }} <span class="st">{{ p['sku'] }}</span></h2>
-  {% if scratch and listed %}<p class="meta">A new item, added by hand: no supplier's list holds item number {{ p['sku'] }}. Fill in the form and press Add to catalog. It shows on the catalog page at once, at the end of its category; type its price there.</p>
+  <h2 class="title">{{ 'Add to catalog' if adding else 'Edit item' }} <span class="st">{{ 'New item' if draft else p['sku'] }}</span></h2>
+  {% if draft and listed %}<p class="meta">A new item, added by hand. Nothing is saved until you press Add to catalog; then it shows on the catalog page at once, at the end of its category, and you type its price there.</p>
+  {% elif draft %}<p class="meta">A new item, from scratch. Nothing is saved until you press Add to catalog. It shows in a state's catalog once that state's QuickBooks or MMK has the same item number; until then it is listed on Admin › Add items.</p>
+  {% elif scratch and listed %}<p class="meta">A new item, added by hand: no supplier's list holds item number {{ p['sku'] }}. Fill in the form and press Add to catalog. It shows on the catalog page at once, at the end of its category; type its price there.</p>
   {% elif scratch %}<p class="meta">A new item, from scratch: neither QuickBooks nor MMK holds item number {{ p['sku'] }} yet. Fill in the form and press Add to catalog. It shows in a state's catalog once that state's QuickBooks or MMK has the same item number; until then it is listed on Admin › Add items.</p>
   {% elif adding %}<p class="meta">This item has no catalog entry yet. The name, bottle size and bottles per case below are what the inventory system holds; change them as you like, fill in the rest, and press Save.</p>{% endif %}
   {% if source %}<p class="okbox" role="status">Filled in from <b>{{ source['name'] }}</b> ({{ source['sku'] }}{% if source_states %}, in the {{ source_states }} catalog{% endif %}): every detail, the description and the photo. {% if not scratch %}The name, bottle size and bottles per case are what the inventory system holds. {% endif %}Check them, change what differs, and press Add to catalog. <a class="link" href="{{ url_for('admin_item', sku=p['sku'], copy='', **({'new': 1} if scratch else {})) }}">Not the same item? Start blank</a></p>{% endif %}
@@ -57,6 +59,9 @@
         <input type="hidden" name="csrf" value="{{ form_token() }}">
         <input type="hidden" name="action" value="save">
         <div class="fgrid">
+        {% if draft %}<label class="field wide" for="f-new-sku">Item number
+          <input class="inp" id="f-new-sku" name="new_sku" value="{{ typed_sku }}" maxlength="40">
+          <span class="meta">{{ 'Leave it blank and the site gives the item the next free number (ITEM-0001, ITEM-0002 …). It cannot be changed after saving.' if listed else 'The SKU the item has, or will have, in QuickBooks or MMK. You can fill in everything else first; it is needed when you save, and cannot be changed afterwards.' }}</span></label>{% endif %}
         {% for col, label, kind, longest in fields %}
           {% set v = p[col] %}
           <label class="field{% if kind == 'long' or col == 'name' %} wide{% endif %}" for="f-{{ col }}">{{ 'Specs' if specs and col == 'size' else label }}

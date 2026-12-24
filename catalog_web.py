@@ -1566,15 +1566,25 @@ def _posted_photos():
     return photos or items.KEEP
 
 
+@app.route("/admin/new-item", methods=["GET", "POST"], defaults={"sku": None})
 @app.route("/admin/item/<path:sku>", methods=["GET", "POST"])
 @admin_required
 def admin_item(sku):
     """Edit a catalog item, or add one: the same form. A SKU with no catalog
     entry can be added only when a state's inventory system holds it, or from
-    scratch through "Add new item" on Admin > Add items (?new=1)."""
-    row = db.product(g.db, sku)
+    scratch through "Add new item" on Admin > Add items (?new=1).
+
+    With no SKU (/admin/new-item) the form opens before any item number is
+    chosen (the owner, 2026-12-24: "get into the Add New Item screen adn see it
+    without committing to an actual SKU ID"): the number is a box on the form,
+    read when it is saved (_draft_sku())."""
+    draft = sku is None
+    if draft and g.state is None:
+        abort(404)
+    sku = "" if draft else sku
+    row = None if draft else db.product(g.db, sku)
     adding = row is None
-    scratch = adding and request.args.get("new") == "1" and items.clean_sku(sku) == sku
+    scratch = draft or (adding and request.args.get("new") == "1" and items.clean_sku(sku) == sku)
     p = items.blank_item(g.db, sku, scratch=scratch) if adding else dict(row)
     if p is None:
         abort(404)
@@ -1587,7 +1597,7 @@ def admin_item(sku):
               scratch and bool(g.state) and _price_list(g.state))
     fields = items.LIST_FIELDS if listed else items.FIELDS
     meat = items.meat_of(g.db, sku) if listed else None
-    source, matches = (None, []) if listed or not adding else _copy_source(sku, p)
+    source, matches = (None, []) if listed or draft or not adding else _copy_source(sku, p)
     if source:
         p = items.copied(g.db, source, p)
     problems = []
@@ -1604,6 +1614,11 @@ def admin_item(sku):
                 return redirect(url_for("admin_history"))
         else:
             values, problems = items.clean(request.form, fields)
+            if draft:
+                sku, problem = _draft_sku(listed)
+                if problem:
+                    problems.append(problem)
+                p = dict(p, sku=sku)
             if listed:
                 meat, more = items.clean_meat(g.db, request.form, values["category"])
                 problems += more
@@ -1634,6 +1649,7 @@ def admin_item(sku):
     has_photo = bool(photo_sku) and (PHOTO_DIR / "detail" / f"{photo_sku}.webp").exists()
     shown = not adding and bool(g.state and db.state_product(g.db, g.state, sku))
     return render_template("item.html", p=p, adding=adding, scratch=scratch, shown=shown, problems=problems,
+                           draft=draft, typed_sku=request.form.get("new_sku", "") if draft else "",
                            listed=listed, meat=meat, meat_fields=items.MEAT_FIELDS,
                            choices=items.choices(g.db) if listed else None,
                            fresh_frozen=items.FRESH_FROZEN,
@@ -1645,6 +1661,27 @@ def admin_item(sku):
                            fields=fields, suggest=items.suggestions(g.db),
                            names=items.system_names(g.db, sku), has_photo=has_photo,
                            sizes=items.PHOTO_SIZES), (400 if problems else 200)
+
+
+def _draft_sku(listed):
+    """The item number of a new item whose form was opened without one:
+    (sku, problem). What was typed in the form's Item number box; left blank, a
+    price-list item gets the next free number (items.new_sku()), and any other
+    item is asked for one, since it shows only where QuickBooks or MMK hold the
+    same number."""
+    typed = " ".join((request.form.get("new_sku") or "").split())
+    if not typed:
+        if listed:
+            return items.new_sku(g.db), None
+        return "", ("Type the item number before saving: the item shows in a state's catalog only "
+                    "when QuickBooks or MMK hold the same number.")
+    sku = items.clean_sku(typed)
+    if sku is None:
+        return "", ("The item number can hold letters, digits, spaces and . _ / - only, "
+                    "at most 40 characters.")
+    if db.product(g.db, sku) or items.inventory_item(g.db, sku):
+        return "", f"Item number {sku} is already in use. Type another, or open that item to edit it."
+    return sku, None
 
 
 def _copy_source(sku, p):
@@ -1811,6 +1848,8 @@ def admin_items():
         abort(404)
     rows = sorted(db.uncataloged(g.db, g.state), key=lambda r: (r["name"] or "").casefold())
     if request.method == "POST" and request.form.get("action") == "new":
+        if not (request.form.get("new_sku") or "").strip():
+            return redirect(url_for("admin_item"))       # the form first, the number later
         sku = items.clean_sku(request.form.get("new_sku"))
         if sku is None:
             _note("Type the new item's number (letters, digits, spaces and . _ / - only, "

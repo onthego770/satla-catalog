@@ -402,6 +402,11 @@ def _list_page(have):
         **({"more": more} if (more := " ".join(
             "Beis Yosef" if col == "beis_yosef" else v
             for col, v in meat.get(r["sku"], {}).items())) else {}),
+        # What the page's filter buttons go by (static/catalog.js, LIST_FG).
+        **{key: ("Beis Yosef" if col == "beis_yosef" else v)
+           for key, col in (("h", "hechsher"), ("by", "beis_yosef"), ("cut", "cut"),
+                            ("ff", "fresh_frozen"), ("pk", "packaging"))
+           if (v := meat.get(r["sku"], {}).get(col))},
         **({"pv": r["photo_v"]} if r["photo_v"] else {}),
         **({"price": (prices.get(r["sku"]) or {}).get("price")} if prices is not None else {}),
     } for n, r in enumerate(pricelist.ordered(g.db, g.state))]

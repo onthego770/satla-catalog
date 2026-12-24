@@ -463,3 +463,10 @@ His words (Dovid, 2026-12-24): "Can you make it optional to add an SKU beofre yo
 - Built: on Admin > Add items the Item number box is optional. Left blank, "Add new item" opens the form at `/admin/new-item` (`admin_item()` with no SKU), on every tab; nothing is saved by looking. The item number is a box at the top of that form, read when it is saved (`_draft_sku()` in `catalog_web.py`). Typing a number first works as before.
 - Claude's choices, told to him: (1) on the MEAT tab a number left blank at Save gets the next free one, ITEM-0001, ITEM-0002 ... (`catalog_items.new_sku()`; never one a deleted item had); (2) on the Illinois and Florida tabs a number is still needed at Save, because such an item shows only where QuickBooks or MMK hold the same number; (3) the number cannot be changed after saving (it is the item's key and its photo's name).
 - Tested on a scratch copy (17 checks) and at 390 and 1280 px.
+
+## Filter buttons for the meat fields on the MEAT page (2026-12-24; built and live)
+His words (Dovid, 2026-12-24): "add the filter buttons for the new fields on the MEAT page".
+- Built: under the category buttons the MEAT page shows a row of buttons for each meat field that some item has a value in: Hechsher, Beis Yosef (one button), Cut, Fresh / Frozen, Packaging, each button with its count (`LIST_FG`, `filterRowsHTML()` in `static/catalog.js`; `_list_page()` sends each item's values). A row appears by itself once an item holds a value; today only Hechsher shows (CHK 98).
+- Claude's choices, told to him: inside a row the buttons pressed add up (CHK or OU); the rows narrow each other and the category buttons (CHK and Frozen); the counts and the cuts offered follow what the other rows, the categories and the search leave; "All" clears the categories, not these rows (press a button again to release it). The Download PDF buttons already print what is shown, so they follow.
+- NOT built: columns for these fields on the page's table and the PDF.
+- Tested in the server's Chromium on a scratch copy at 390 and 1280 px; the Illinois and Florida pages checked for script errors (none).

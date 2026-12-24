@@ -373,3 +373,7 @@ a.btn{text-decoration:none}
 .sub{margin:0 0 14px 22px}
 .sub .list{border-top:0}
 .sub .srow,.box>.srow{margin-top:8px}
+/* A price list's filter rows (Hechsher, Cut ...): a small label, then its buttons */
+.mrow{margin-top:6px;align-items:center}
+.flabel{flex:none;font-size:12px;color:var(--mute);min-width:0}
+.chip small{opacity:.7;font-variant-numeric:tabular-nums}

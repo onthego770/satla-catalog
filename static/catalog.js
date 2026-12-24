@@ -47,7 +47,20 @@
     {k: "size", label: "Bottle size", get: p => [p.size], cmp: (a, b) => ml(a) - ml(b)},
     {k: "vint", label: "Vintage", get: p => [p.vint], cmp: (a, b) => (a === "NV") - (b === "NV") || b.localeCompare(a)}
   ];
-  const blankF = () => ({stock: [], country: [], brand: [], grape: [], sweet: [], mev: [], kfp: [], org: [], size: [], vint: []});
+  /* A price list's own filters (the owner, 2026-12-24: "add the filter buttons
+     for the new fields on the MEAT page"): a row of buttons for each field
+     some item has a value in (filterRowsHTML()). Inside a row the buttons
+     pressed add up (CHK or OU); the rows narrow each other (CHK and Frozen). */
+  const LIST_FG = [
+    {k: "hech", label: "Hechsher", get: p => [p.h]},
+    {k: "by", label: "", get: p => [p.by]},                /* its one button reads "Beis Yosef" */
+    {k: "cut", label: "Cut", get: p => [p.cut]},
+    {k: "ff", label: "Fresh / Frozen", get: p => [p.ff], ord: ["Fresh", "Frozen"]},
+    {k: "pk", label: "Packaging", get: p => [p.pk]}
+  ];
+  if (LIST) FG.push(...LIST_FG);
+  const isListF = k => LIST_FG.some(g => g.k === k);
+  const blankF = () => ({stock: [], country: [], brand: [], grape: [], sweet: [], mev: [], kfp: [], org: [], size: [], vint: [], hech: [], by: [], cut: [], ff: [], pk: []});
 
   /* ---------- state: kept for the browser tab, so "Back to results" returns
      to the same search, menu, filters and scroll position ---------- */
@@ -170,6 +183,16 @@
     }
     return h + "</div>";
   }
+  function filterRowsHTML(base) {
+    let h = "";
+    for (const g of LIST_FG) {
+      const o = options(g, base); if (!o.length) continue;
+      h += '<div class="chips mrow" id="fb-' + g.k + '" role="group" aria-label="' + (g.label || "Beis Yosef") + '">' + (g.label ? '<span class="flabel">' + g.label + "</span>" : "");
+      for (const [v, n] of o) h += '<button class="chip" id="fb-' + g.k + "-" + sid(v) + '" data-act="unf" data-f="' + g.k + '" data-v="' + esc(v) + '" aria-pressed="' + S.f[g.k].includes(v) + '">' + esc(v) + " <small>" + n + "</small></button>";
+      h += "</div>";
+    }
+    return h;
+  }
   const chipLabel = (k, v) => k === "mev" ? "Mevushal: " + v : k === "kfp" ? "Kosher for Passover" : k === "org" ? "Organic" : v;
 
   function catalogHTML() {
@@ -190,7 +213,7 @@
       }
       return h + "</div>";
     }
-    if (LIST) return h + listHTML(res);
+    if (LIST) return h + filterRowsHTML(base) + listHTML(res);
     h += '<div class="cat">';
     if (S.wide) h += '<div><div class="count"><b>Filters</b>' + (nFilters() ? '<button class="link" data-act="clear">Clear all</button>' : "") + "</div>" + filtersHTML(base) + "</div>";
     h += '<div class="col"><div class="count"><span><b>' + res.length + "</b> of " + P.length + ' products</span>' + groupHTML() + pdfHTML(res) +
@@ -260,13 +283,13 @@
     /* Admins: the page that takes a supplier's newer list (a PDF). */
     const up = view.dataset.uploadUrl ? '<a class="btn sm" href="' + view.dataset.uploadUrl + '">Upload a new list</a>' : "";
     let h = '<div class="count"><span><b>' + res.length + "</b> of " + P.length + " items</span>" + pdfs + up + "</div>";
-    if (nFilters()) {
+    if (Object.keys(S.f).some(k => !isListF(k) && S.f[k].length)) {      /* a row's own buttons show what is pressed there */
       h += '<div class="chips" id="active">';
-      for (const k in S.f) for (const v of S.f[k]) h += '<button class="chip x" data-act="unf" data-f="' + k + '" data-v="' + esc(v) + '" aria-label="Remove filter ' + esc(v) + '">' + esc(chipLabel(k, v)) + " ×</button>";
+      for (const k in S.f) if (!isListF(k)) for (const v of S.f[k]) h += '<button class="chip x" data-act="unf" data-f="' + k + '" data-v="' + esc(v) + '" aria-label="Remove filter ' + esc(v) + '">' + esc(chipLabel(k, v)) + " ×</button>";
       h += "</div>";
     }
     if (!P.length) return h + '<div class="empty"><b>No items are listed here yet.</b></div>';
-    if (!res.length) return h + '<div class="empty"><b>No items match.</b><br>Change the search.</div>';
+    if (!res.length) return h + '<div class="empty"><b>No items match.</b><br>Change the search or the buttons pressed.</div>';
     const cols = 6 + (PRICES ? 1 : 0);
     h += '<div class="tw"><table class="sheet"><thead><tr><th></th><th>SKU</th><th>Description</th><th>UPC</th><th>Brand</th><th>Specs</th>' + (PRICES ? '<th class="num">Price</th>' : "") + "</tr></thead><tbody>";
     let sec = null;

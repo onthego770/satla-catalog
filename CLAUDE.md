@@ -28,7 +28,7 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - Built with Flask, gunicorn, Caddy, SQLite on the existing `qbo311` environment. Do NOT `pip install` into it. The server has 1 GB of memory.
 
 ## Hard limits
-- Never write to QuickBooks or MMK. Each write he has allowed (SALESMAN fills, item Descriptions for ABV, SPIRITS set to Yes on 90 Florida customers) covered that one job and nothing further: ask again before any other write.
+- Never write to QuickBooks or MMK. Each write he has allowed (SALESMAN fills, item Descriptions for ABV, SPIRITS set to Yes on 90 Florida customers, then SPIRITS on all 221 from his sheet on 2026-12-25) covered that one job and nothing further: ask again before any other write.
 - Do not modify, move or delete EXISTING code or data under `~/python`. The one exception is adding documented API functions to `~/python/qbo_scripts`. The order scripts there own the QuickBooks token chain; breaking it stops the business.
 - `sudo systemctl restart mmk-web` (the orders site) only after asking him.
 - Never rename products in QuickBooks or MMK. An admin may change a name in the catalog on the Edit form; that changes Catalog.db only.
@@ -96,7 +96,6 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 ## Open items (do not build until he asks)
 - Matching the Meat QuickBooks items to the MEAT tab items (what selling help, previous prices and ordering for meat wait on).
 - Orders for meat; Meat customers and prices for salesmen.
-- A proposed Yes / No for the Florida customers whose SPIRITS is blank.
 - Visit notes; a customer statement.
 - No photo yet: `I-SR04-R`, `I-SR08-R`, `I-EY16R-20`, `I-TT02R-21` (checked 2026-12-16), and 23 of the GEN7 meat items.
 - The grape / ABV research list (`exports/wines-grape-abv-proposal-2026-11-18.csv`) waits for his answer.

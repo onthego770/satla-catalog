@@ -21,11 +21,13 @@
   const KEY = "satla.order.v1." + INFO.co + "." + INFO.id;
   const CATS = [["all", "All"], ["Wine", "Wine"], ["Spirits", "Spirits"], ["Liqueur & Aperitif", "Liqueurs & Aperitifs"], ["Sake", "Sake"], ["Ready-to-Drink", "Ready-to-Drink"], ["Beer", "Beer"]];
   /* The list shows every product, in three parts (the owner, 2026-12-25): the
-     overdue ones, then what this customer orders, most often first, then the rest. */
-  const PARTS = ["Overdue", "Most frequently ordered", "All other products"];
-  const part = p => p.st === INFO.overdue ? 0 : p.n ? 1 : 2;
+     overdue and due soon ones (overdue first), then what this customer orders,
+     most often first, then the rest. */
+  const PARTS = ["Overdue and due soon", "Most frequently ordered", "All other products"];
+  const part = p => p.st ? 0 : p.n ? 1 : 2;
+  const late = p => p.st === INFO.overdue ? 0 : 1;
   P.forEach((p, i) => { p.i = i; });
-  const LIST = P.slice().sort((a, b) => part(a) - part(b) || (b.n || 0) - (a.n || 0) || a.i - b.i);
+  const LIST = P.slice().sort((a, b) => part(a) - part(b) || late(a) - late(b) || (b.n || 0) - (a.n || 0) || a.i - b.i);
   const sid = s => String(s).replace(/[^a-zA-Z0-9]+/g, "_");
   const r2 = n => Math.round(n * 100) / 100;
   const same = (a, b) => Math.abs(a - b) < 0.005;
@@ -90,7 +92,7 @@
   function orow(p, review) {
     const ok = p.reg != null, on = ok && S.lines[p.sku] && qty(p) > 0;
     return '<div class="orow' + (ok ? "" : " off") + (on && !review ? " on" : "") + '">' +
-      '<div class="c-name">' + photo(p.sku, p.pv) + "<div><h4>" + esc(p.name) + (p.out ? ' <span class="tag out">OUT</span>' : "") + (p.st && p.st !== INFO.overdue && !review ? ' <span class="tag s-' + esc(p.st) + '">' + esc(INFO.words[p.st]) + "</span>" : "") +
+      '<div class="c-name">' + photo(p.sku, p.pv) + "<div><h4>" + esc(p.name) + (p.out ? ' <span class="tag out">OUT</span>' : "") + (p.st && !review ? ' <span class="tag s-' + esc(p.st) + '">' + esc(INFO.words[p.st]) + "</span>" : "") +
       '</h4><span class="meta">On hand: ' + (p.hand == null ? "unavailable" : esc(p.hand) + " cases") + (p.out ? " " + OUT : "") + (p.n && !review ? " · Ordered " + plural(p.n, "time", "times") : "") + "</span></div></div>" +
       '<div class="c-sku">' + esc(p.sku) + "</div>" +
       '<div class="c-pack">' + esc(p.pack || "") + "</div>" +

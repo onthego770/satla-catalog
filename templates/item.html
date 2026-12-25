@@ -1,6 +1,20 @@
 {% extends "base.html" %}
-{% set section = 'admin' %}
+{% set section = 'items' %}
 {% block title %}{{ 'Add' if adding else 'Edit' }} {{ 'new item' if draft else p['sku'] }} · Satla Spirits{% endblock %}
+{# One of a meat item's own fields (items.MEAT_FIELDS). Sub Category is drawn beside Category, the rest after the item's fields. #}
+{% macro meat_field(col, label, kind) %}
+          {% set v = meat.get(col) or '' %}
+          {% if kind == 'check' %}<label class="opt"><input type="checkbox" id="m-{{ col }}" name="meat_{{ col }}" value="Yes"{% if v %} checked{% endif %}><span>{{ label }}</span></label>
+          {% else %}<label class="field" for="m-{{ col }}">{{ label }}
+            <select class="inp" id="m-{{ col }}" name="meat_{{ col }}"{% if kind == 'choice' %} data-list="{{ col }}" data-what="{{ label|lower }}" data-longest="{{ longest_choice(col) }}"{% endif %}>
+            <option value=""{% if not v %} selected{% endif %}>(blank)</option>
+            {# Sub Category: only those of the category chosen above; static/item.js refills it when the category changes. #}
+            {% for c in (choices['cut'].get(p['category'] or '', []) if col == 'cut' else choices[col]) if c %}<option value="{{ c }}"{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}
+            {% if kind == 'choice' %}<option value="+new">+ Add New</option>{% endif %}
+            </select>
+            {% if col == 'cut' %}<span class="meta">The list follows the category chosen.</span>{% endif %}
+          </label>{% endif %}
+{% endmacro %}
 {% block body %}
 <main class="wrap"><div class="pad">
   <div><a class="link" href="{{ url_for('product', sku=p['sku']) if shown else url_for('admin_items') }}">‹ Back without saving</a></div>
@@ -54,7 +68,7 @@
       {% if has_photo %}<label class="opt"><input type="checkbox" name="photo_remove" value="1" form="itemform"><span>Remove the photo</span></label>{% endif %}
     </div>
     <div class="col">
-      <form class="box" method="post" enctype="multipart/form-data" id="itemform" autocomplete="off">
+      <form class="box" method="post" enctype="multipart/form-data" id="itemform" autocomplete="off"{% if listed %} data-lists="{{ url_for('admin_choices') }}" data-cuts="{{ choices['cut']|tojson|forceescape }}" {% endif %}>
         <h3>Item data</h3>
         <input type="hidden" name="csrf" value="{{ form_token() }}">
         <input type="hidden" name="action" value="save">
@@ -64,11 +78,12 @@
           <span class="meta">{{ 'Leave it blank and the site gives the item the next free number (ITEM-0001, ITEM-0002 …). It cannot be changed after saving.' if listed else 'The SKU the item has, or will have, in QuickBooks or MMK. You can fill in everything else first; it is needed when you save, and cannot be changed afterwards.' }}</span></label>{% endif %}
         {% for col, label, kind, longest in fields %}
           {% set v = p[col] %}
-          <label class="field{% if kind == 'long' or col == 'name' %} wide{% endif %}" for="f-{{ col }}">{{ 'Specs' if specs and col == 'size' else label }}
-          {% if listed and col == 'category' %}<select class="inp" id="f-{{ col }}" name="{{ col }}">
+          <label class="field{% if kind == 'long' or col == 'name' %} wide{% endif %}" for="f-{{ col }}">{{ 'Pack / Weight' if specs and col == 'size' else label }}
+          {% if listed and col in ('category', 'brand', 'size') %}<select class="inp" id="f-{{ col }}" name="{{ col }}" data-list="{{ col }}" data-what="{{ 'pack / weight' if col == 'size' else col }}" data-longest="{{ longest_choice(col) }}">
             <option value=""{% if not v %} selected{% endif %}>(none)</option>
-            {% for c in choices['category'] %}<option value="{{ c }}"{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}
-            {% if v and v not in choices['category'] %}<option value="{{ v }}" selected>{{ v }}</option>{% endif %}</select>
+            {% for c in choices[col] %}<option value="{{ c }}"{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}
+            {% if v and v not in choices[col] %}<option value="{{ v }}" selected>{{ v }}</option>{% endif %}
+            <option value="+new">+ Add New</option></select>
           {% elif kind == 'long' %}<textarea class="inp" id="f-{{ col }}" name="{{ col }}" rows="6" maxlength="{{ longest }}">{{ v or '' }}</textarea>
           {% elif kind == 'yesno' %}<select class="inp" id="f-{{ col }}" name="{{ col }}">
             <option value=""{% if not v %} selected{% endif %}>(blank)</option>
@@ -80,27 +95,17 @@
           {% if col == 'name' %}
             {% for system, name in names %}<span class="meta">{{ system }} calls it: {{ name }}</span>{% endfor %}
             <span class="meta">Changing the name changes it in the catalog only. QuickBooks and MMK keep their own names.</span>
-          {% elif col == 'category' and listed %}<span class="meta">The heading the item stands under on the catalog page. <a class="link" href="{{ url_for('admin_choices') }}">Add or rename categories, cuts, hechshers and packagings</a></span>
+          {% elif col == 'category' and listed %}<span class="meta">The heading the item stands under on the catalog page. <a class="link" href="{{ url_for('admin_choices') }}">Rename or remove categories, sub categories, brands, packs / weights, hechshers, conditions and packagings</a></span>
           {% elif col == 'category' %}<span class="meta">Category and Type decide where the item sits in the menu.</span>
           {% elif col == 'grape' %}<span class="meta">More than one: separate with commas.</span>
-          {% elif col == 'size' %}<span class="meta">{{ 'The pack or weight, as the price list gives it.' if specs else 'For example 750 ml or 1.5 L.' }}</span>
+          {% elif col == 'size' %}<span class="meta">{{ 'How the item is packed or what it weighs, such as 12 X 2oz or 10 lb avg.' if specs else 'For example 750 ml or 1.5 L.' }}</span>
           {% elif col == 'mevushal' %}<span class="meta">A name with (M) or Mevushal always counts as Mevushal.</span>
           {% elif col == 'kfp' %}<span class="meta">Every Wine counts as Kosher for Passover, whatever is set here.</span>
           {% endif %}
           </label>
+          {% if listed and col == 'category' %}{% for mcol, mlabel, mkind in meat_fields if mcol == 'cut' %}{{ meat_field(mcol, mlabel, mkind) }}{% endfor %}{% endif %}
         {% endfor %}
-        {% if listed %}{% for col, label, kind in meat_fields %}
-          {% set v = meat.get(col) or '' %}
-          {% if kind == 'check' %}<label class="opt"><input type="checkbox" id="m-{{ col }}" name="meat_{{ col }}" value="Yes"{% if v %} checked{% endif %}><span>{{ label }}</span></label>
-          {% else %}<label class="field" for="m-{{ col }}">{{ label }}
-            <select class="inp" id="m-{{ col }}" name="meat_{{ col }}">
-            <option value=""{% if not v %} selected{% endif %}>(blank)</option>
-            {% if col == 'cut' %}{% for cat in choices['category'] if choices['cut'].get(cat) %}<optgroup label="{{ cat }}">
-              {% for c in choices['cut'][cat] %}<option value="{{ c }}"{% if v == c and p['category'] == cat %} selected{% endif %}>{{ c }}</option>{% endfor %}</optgroup>{% endfor %}
-            {% else %}{% for c in (fresh_frozen if kind == 'fixed' else choices[col]) if c %}<option value="{{ c }}"{% if v == c %} selected{% endif %}>{{ c }}</option>{% endfor %}{% endif %}
-            </select>
-            {% if col == 'cut' %}<span class="meta">A cut of the category chosen above.</span>{% endif %}
-          </label>{% endif %}
+        {% if listed %}{% for col, label, kind in meat_fields if col != 'cut' %}{{ meat_field(col, label, kind) }}
         {% endfor %}{% endif %}
         </div>
         {% for col, values in suggest.items() %}<datalist id="dl-{{ col }}">{% for value in values %}<option value="{{ value }}">{% endfor %}</datalist>{% endfor %}
@@ -112,7 +117,7 @@
         <h3>Delete from catalog</h3>
         <input type="hidden" name="csrf" value="{{ form_token() }}">
         <input type="hidden" name="action" value="delete">
-        <p class="meta">Removes the catalog entry and its photo from the site, and hides the item so it does not show as "Not in catalog" (Admin › Add items can show it again). Nothing is deleted in QuickBooks or MMK. It can be undone on the Item history page.</p>
+        <p class="meta">Removes the catalog entry and its photo from the site, and hides the item so it does not show as "Not in catalog" (Items › Add items can show it again). Nothing is deleted in QuickBooks or MMK. It can be undone on the Item history page.</p>
         <label class="opt"><input type="checkbox" name="sure" value="1"><span>Yes, delete {{ p['name'] }} from the catalog</span></label>
         <div class="srow"><button class="btn" type="submit">Delete</button></div>
       </form>

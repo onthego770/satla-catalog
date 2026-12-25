@@ -54,8 +54,8 @@
   const LIST_FG = [
     {k: "hech", label: "Hechsher", get: p => [p.h]},
     {k: "by", label: "", get: p => [p.by]},                /* its one button reads "Beis Yosef" */
-    {k: "cut", label: "Cut", get: p => [p.cut]},
-    {k: "ff", label: "Fresh / Frozen", get: p => [p.ff], ord: ["Fresh", "Frozen"]},
+    {k: "cut", label: "Sub Category", get: p => [p.cut]},
+    {k: "ff", label: "Condition", get: p => [p.ff], ord: ["Fresh", "Frozen", "Dry"]},
     {k: "pk", label: "Packaging", get: p => [p.pk]}
   ];
   if (LIST) FG.push(...LIST_FG);
@@ -291,7 +291,7 @@
     if (!P.length) return h + '<div class="empty"><b>No items are listed here yet.</b></div>';
     if (!res.length) return h + '<div class="empty"><b>No items match.</b><br>Change the search or the buttons pressed.</div>';
     const cols = 6 + (PRICES ? 1 : 0);
-    h += '<div class="tw"><table class="sheet"><thead><tr><th></th><th>SKU</th><th>Description</th><th>UPC</th><th>Brand</th><th>Specs</th>' + (PRICES ? '<th class="num">Price</th>' : "") + "</tr></thead><tbody>";
+    h += '<div class="tw"><table class="sheet"><thead><tr><th></th><th>SKU</th><th>Description</th><th>UPC</th><th>Brand</th><th>Pack / Weight</th>' + (PRICES ? '<th class="num">Price</th>' : "") + "</tr></thead><tbody>";
     let sec = null;
     for (const p of res) {
       if (p.cat !== sec) { sec = p.cat; h += '<tr class="sec"><th colspan="' + cols + '">' + esc(sec || "Other") + "</th></tr>"; }

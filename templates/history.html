@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% set section = 'admin' %}{% set admin_page = 'history' %}
+{% set section = 'items' %}{% set items_page = 'history' %}
 {% block title %}Item history · Satla Spirits{% endblock %}
 {% block body %}
 <main class="wrap"><div class="pad">
-  {% include "_admin_nav.html" %}
+  {% include "_items_nav.html" %}
   <h2 class="title">Item history</h2>
   {% if note %}<p class="okbox" role="status">{{ note }}</p>{% endif %}
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}

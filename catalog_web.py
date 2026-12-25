@@ -342,7 +342,10 @@ def set_state():
     if code not in g.allowed:
         abort(400)
     session["state"] = code
-    return redirect(url_for("customers" if request.form.get("section") == "customers"
+    section = request.form.get("section")
+    if section == "items" and g.user["is_admin"]:
+        return redirect(url_for("admin_items"))      # Add items is a list for each state
+    return redirect(url_for(section if section in ("customers", "orders")
                             and _has_customers(code) else "catalog"))
 
 
@@ -398,7 +401,7 @@ def _list_page(have):
     products = [{
         "sku": r["sku"], "name": r["name"], "size": r["size"], "brand": r["brand"],
         "cat": r["category"], "upc": r["upc"], "n": n,
-        # What the search also finds: cut, hechsher, Beis Yosef, fresh / frozen, packaging.
+        # What the search also finds: cut, hechsher, Beis Yosef, condition (fresh / frozen / dry), packaging.
         **({"more": more} if (more := " ".join(
             "Beis Yosef" if col == "beis_yosef" else v
             for col, v in meat.get(r["sku"], {}).items())) else {}),
@@ -518,7 +521,7 @@ def admin_price_list():
         app.logger.error("price list upload failed: %s", how["message"])
         return render_template("pricelist.html", **page, problem=(
             f"The list was NOT loaded, or only part of it. {how['message']} "
-            "Look at the list and at Admin › Item history before trying again."))
+            "Look at the list and at Items › Item history before trying again."))
     if request.method == "GET":
         return render_template("pricelist.html", **page)
     if request.form.get("action") == "read":
@@ -641,11 +644,11 @@ def product(sku):
     listed = _price_list(g.state)
     meat = items.meat_of(g.db, sku) if listed else {}
     facts = [(label, value) for label, value in (
-        ("Brand", p["brand"]), ("Category", p["category"]), ("Cut", meat.get("cut")),
+        ("Brand", p["brand"]), ("Category", p["category"]), ("Sub Category", meat.get("cut")),
         # The hechsher an admin set; until then, the kosher line the supplier printed.
         ("Hechsher", meat.get("hechsher") or p["certifier"]),
-        ("Beis Yosef", meat.get("beis_yosef")), ("Fresh / Frozen", meat.get("fresh_frozen")),
-        ("Packaging", meat.get("packaging")), ("Specs", p["size"]), ("UPC", p["upc"]),
+        ("Beis Yosef", meat.get("beis_yosef")), ("Condition", meat.get("fresh_frozen")),
+        ("Packaging", meat.get("packaging")), ("Pack / Weight", p["size"]), ("UPC", p["upc"]),
         ("SKU", p["sku"])) if value
     ] if listed else [
         ("Brand", p["brand"]), ("Category", p["category"]), ("Type", p["type"]),
@@ -1016,8 +1019,14 @@ def _invoice_page(company, iid, sent=False, problem=None, typed=None):
                       "price": money(ln["price"]) if ln["price"] is not None else "",
                       "amount": money(ln["amount"]) if ln["amount"] is not None else ""})
     adjustment = round((v["total"] or 0) - product_sum, 2)
+    # Past due (red) or only open (green), by THE rule db.invoice_status(); the
+    # due date is in the kept history (the owner, 2026-12-25, on the colours).
+    due = next((x["due_date"] for x in db.get_customer_invoices(
+        g.db, company, v["customer_id"], open_only=True) if x["id"] == v["id"]), None)
+    late = db.invoice_status(v["balance"], due, v["txn_date"], _today().isoformat())[1]
     return render_template("invoice.html", v=v, lines=lines, date=_day(v["txn_date"]),
                            is_open=(v["balance"] or 0) > 0.004,
+                           late=late,
                            adjustment=adjustment if abs(adjustment) >= 0.01 else None,
                            customer_name=c["name"], orders=_takes_orders(company),
                            company_name=_state_name(company),
@@ -1214,6 +1223,44 @@ def _order_sources(company):
         snap = db.snapshot(g.db, source)
         out.append({"label": label, "as_of": _when(snap["fetched_at"]), "stale": not snap["ok"]})
     return out
+
+
+# --- Orders (owner, 2026-12-25) ---------------------------------------------------
+
+@app.route("/orders")
+@login_required
+def orders():
+    """The Orders tab (the owner, 2026-12-25: "a page that shows all orders,
+    reverse chronological order, and "New Order" button", with a drop-down of
+    customer names to filter on). An order is a QuickBooks invoice (his answer
+    the same day): the site keeps no order of its own, so this is every
+    customer's "Order history" in one list, newest first, through the one call
+    db.get_customer_invoices(). A salesman gets the invoices of their own
+    customers only (db.customers(), the same rule as the Customers tab).
+    ?c= one customer, ?back= how far back (INVOICE_SPANS, as on the customer
+    page), ?new=1 the drop-down picks the customer of a New Order instead."""
+    if not _has_customers(g.state):
+        return render_template("message.html", title="No orders here", message=(
+            f"{_state_name(g.state)} has no customers for this login on this site. "
+            "Use the switch at the top for a state's orders."))
+    names = {r["id"]: r["name"] for r in db.customers(g.db, g.state, _whose())}
+    cid = request.args.get("c") or None
+    if cid is not None and cid not in names:
+        abort(404)
+    back = request.args.get("back", "")
+    back = back if back in INVOICE_SPANS else next(iter(INVOICE_SPANS))
+    rows = [{"id": v["id"], "doc_number": v["doc_number"], "date": _day(v["txn_date"]),
+             "customer": names[v["customer_id"]], "items": len(json.loads(v["lines"])),
+             "total": v["total"], "open": v["open"], "late": v["past_due"],
+             "balance": v["balance"] or 0}
+            for v in db.get_customer_invoices(g.db, g.state, cid, days=INVOICE_SPANS[back][1],
+                                              today=_today().isoformat())
+            if v["customer_id"] in names]
+    takes = _takes_orders(g.state)
+    return render_template("orders.html", invoices=rows, names=names, cid=cid, back=back,
+                           spans=INVOICE_SPANS, takes=takes,
+                           choose=takes and cid is None and request.args.get("new") == "1",
+                           sources=_qbo_sources((g.state,)))
 
 
 @app.route("/order/<company>/<cid>")
@@ -1577,7 +1624,7 @@ def _posted_photos():
 def admin_item(sku):
     """Edit a catalog item, or add one: the same form. A SKU with no catalog
     entry can be added only when a state's inventory system holds it, or from
-    scratch through "Add new item" on Admin > Add items (?new=1).
+    scratch through "Add new item" on Items > Add items (?new=1).
 
     With no SKU (/admin/new-item) the form opens before any item number is
     chosen (the owner, 2026-12-24: "get into the Add New Item screen adn see it
@@ -1655,13 +1702,12 @@ def admin_item(sku):
     shown = not adding and bool(g.state and db.state_product(g.db, g.state, sku))
     return render_template("item.html", p=p, adding=adding, scratch=scratch, shown=shown, problems=problems,
                            draft=draft, typed_sku=request.form.get("new_sku", "") if draft else "",
-                           listed=listed, meat=meat, meat_fields=items.MEAT_FIELDS,
+                           listed=listed, meat=meat, meat_fields=items.MEAT_FIELDS, longest_choice=items.longest_choice,
                            choices=items.choices(g.db) if listed else None,
-                           fresh_frozen=items.FRESH_FROZEN,
                            source=source, matches=[m for m in matches if not source or m["sku"] != source["sku"]],
                            photo_sku=photo_sku, photo_v=(source or p).get("photo_v"),
                            source_states="/".join(items.catalog_states(g.db, source["sku"])) if source else "",
-                           # An item only a price list holds: its "size" is the list's Specs.
+                           # An item only a price list holds: its "size" is Pack / Weight (the list's Specs).
                            specs=listed,
                            fields=fields, suggest=items.suggestions(g.db),
                            names=items.system_names(g.db, sku), has_photo=has_photo,
@@ -1884,19 +1930,26 @@ def admin_items():
 @admin_required
 def admin_choices():
     """The lists a price-list (meat) item's form offers: the categories and the
-    cuts under each, the hechshers and the packagings. An admin adds to them,
+    sub categories ("cuts") under each, the hechshers and the packagings. An admin adds to them (here, or
+    with "+ Add New" in a drop-down of the item form: the owner, 2026-12-24),
     renames one (every item that holds it follows) and removes one no item
     holds (the owner, 2026-12-23: "This list today is just a starter, and it
     will keep building")."""
     if g.state is None or not _price_list(g.state):
         abort(404)
     error = None
+    # "+ Add New" in a drop-down of the item form (static/item.js) adds through
+    # this same route and is answered in JSON, so the form stays as it is.
+    asked = request.headers.get("X-Requested-With") == "fetch"
     if request.method == "POST":
         f = request.form
         field, parent, value = f.get("field") or "", f.get("parent") or "", f.get("value") or ""
         try:
             if f.get("action") == "add":
-                _note(f"{items.add_choice(g.db, field, value, parent)} was added.")
+                added = items.add_choice(g.db, field, value, parent)
+                if asked:
+                    return jsonify(ok=True, value=added)
+                _note(f"{added} was added.")
             elif f.get("action") == "rename":
                 n = items.rename_choice(g.db, field, value, f.get("new"), g.user, parent)
                 _note(f"{value} is now {' '.join((f.get('new') or '').split())}"
@@ -1908,6 +1961,8 @@ def admin_choices():
                 abort(400)
             return redirect(url_for("admin_choices"))
         except ValueError as e:
+            if asked:
+                return jsonify(ok=False, error=str(e)), 400
             error = str(e)
     return render_template("choices.html", choices=items.choices(g.db), use=items.choice_use(g.db),
                            state_name=_state_name(g.state), note=_note(), error=error,

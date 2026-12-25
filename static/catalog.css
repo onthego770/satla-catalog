@@ -204,9 +204,12 @@ td:not(:first-child){font-variant-numeric:tabular-nums}
 
 /* State switch in the header, and the state tick boxes on the Admin page */
 .states{display:inline-flex;flex:none;margin:0 auto 0 4px;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden}
-.states button,.seg button{border:0;background:var(--sheet);padding:6px 12px;font:600 13px/1 var(--body);min-height:30px}
-.states button+button,.seg button+button{border-left:1.5px solid var(--ink)}
-.states button[aria-pressed="true"],.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.states button,.states a,.seg button{border:0;background:var(--sheet);padding:6px 12px;font:600 13px/1 var(--body);min-height:30px}
+.states button+button,.states a,.seg button+button{border-left:1.5px solid var(--ink)}
+.states button[aria-pressed="true"],.states a[aria-current="page"],.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.states a{display:flex;align-items:center;color:var(--ink);text-decoration:none}
+/* a phone: four buttons, View as and Sign out on one line */
+@media (max-width:520px){.states button,.states a{padding:6px 6px;font-size:12px}.appbar .r1{gap:6px}}
 /* the customers list's Active | Inactive switch: the look of the state switch */
 .seg{display:inline-flex;align-self:flex-start;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden}
 .seg button{padding:8px 14px}
@@ -359,6 +362,10 @@ a.btn{text-decoration:none}
 .fresh.busy svg{animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .inp.sm.invback{width:auto;flex:none;padding:4px 6px;font-size:13px;margin-right:auto}
+/* an invoice's status on the Orders tab, the customer page and the invoice page (the owner, 2026-12-25): Open green, Past Due red, Paid black */
+.st-open{color:var(--go)} .st-late{color:var(--stop)} .st-paid{color:var(--ink)}
+/* the Orders tab: the customer drop-down takes the room left on its line */
+.inp.sm.ordcust{flex:1 1 220px;min-width:0;max-width:420px;width:auto;padding:4px 6px;font-size:13px}
 .invbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
 .invbar .seg{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .invbar .btn[aria-pressed="true"]{background:var(--ink);color:#fff}
@@ -377,3 +384,6 @@ a.btn{text-decoration:none}
 .mrow{margin-top:6px;align-items:center}
 .flabel{flex:none;font-size:12px;color:var(--mute);min-width:0}
 .chip small{opacity:.7;font-variant-numeric:tabular-nums}
+
+/* The box "+ Add New" opens under a drop-down of the meat item form (static/item.js). */
+.addnew{display:flex;flex-direction:column;gap:4px}

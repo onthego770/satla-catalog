@@ -56,7 +56,7 @@ FIELDS = [
     ("subregion", "Sub-region / appellation", "text", 100),
     ("abv", "ABV", "text", 20),
     ("vintage", "Vintage", "text", 20),
-    ("size", "Bottle size", "text", 40),      # a price-list item's "Specs" live here too
+    ("size", "Bottle size", "text", 40),      # a price-list item's "Pack / Weight" (the lists' "Specs") lives here too
     ("bottles_per_case", "Bottles per case", "number", 8),
     ("mevushal", "Mevushal", "yesno", 3),
     ("kfp", "Kosher for Passover", "yesno", 3),
@@ -70,21 +70,31 @@ LABELS = {col: label for col, label, _kind, _n in FIELDS}
 # then MEAT_FIELDS (the owner, 2026-12-23: meat's fields "may be too complicated
 # and varied to fit into a wine catalog"). Its category is what the page calls
 # the section (his answer the same day: the "Same thing").
-LIST_FIELDS = [f for f in FIELDS if f[0] in ("name", "brand", "category", "size", "upc", "description")]
+# In the form's order: Category comes before Brand so that Sub Category stands
+# beside it (the owner, 2026-12-24).
+LIST_FIELDS = [f for col in ("name", "category", "brand", "size", "upc", "description") for f in FIELDS if f[0] == col]
 # What only a meat item has, kept in `meat_details` beside its products row:
 # (column, label, kind). kind: "choice" (one of the list an admin keeps, see
-# choices()), "check" ('Yes' or blank), "fixed" (one of FRESH_FROZEN).
+# choices()), "check" ('Yes' or blank).
 MEAT_FIELDS = [
-    ("cut", "Cut", "choice"),
+    ("cut", "Sub Category", "choice"),         # the owner, 2026-12-24: "Sub Category", synced with Category; stored as `cut`
     ("hechsher", "Hechsher", "choice"),
     ("beis_yosef", "Beis Yosef", "check"),      # the owner: "any Hechsher can ALSO be Beis Yosef (maybe a checkbox)"
-    ("fresh_frozen", "Fresh / Frozen", "fixed"),
+    ("fresh_frozen", "Condition", "choice"),   # the owner, 2026-12-24: "Condition", Fresh / Frozen / Dry and what is added; the column kept its name
     ("packaging", "Packaging", "choice"),
 ]
-FRESH_FROZEN = ("", "Fresh", "Frozen")
 # The lists an admin keeps (table `meat_choices`): field -> what the page calls
 # one of them. A cut belongs to a category (its `parent`).
-CHOICE_FIELDS = {"category": "category", "cut": "cut", "hechsher": "hechsher", "packaging": "packaging"}
+CHOICE_FIELDS = {"category": "category", "cut": "cut", "brand": "brand", "size": "pack / weight", "hechsher": "hechsher",
+                 "fresh_frozen": "condition", "packaging": "packaging"}
+# The lists that are one plain list (no parent), each a column of meat_details.
+PLAIN_CHOICES = ("hechsher", "fresh_frozen", "packaging")
+# The lists whose value is a column of the item's own `products` row. Brand
+# (the owner, 2026-12-24: "all the values of Brand in a ddlb, and + Add New")
+# is the brands of the price-list items only, in the order of the alphabet; so
+# is Pack / Weight (the `size` column, the lists' "Specs"; the same day).
+ROW_CHOICES = ("category", "brand", "size")
+SORTED_CHOICES = ("brand", "size")
 MAX_CHOICE = 60
 # Fields that offer the values already in use (and still take a new one).
 SUGGESTED = ("brand", "category", "type", "style", "sweetness", "grape", "country",
@@ -448,12 +458,12 @@ def _list_rows(con):
 
 def choices(con):
     """The lists a meat item's form offers, each in the order it was built:
-    {'category': [...], 'cut': {category: [...]}, 'hechsher': [...],
-    'packaging': [...]}. Kept in `meat_choices`, so a category can stand before
+    {'category': [...], 'brand': [...], 'size': [...], 'cut': {category: [...]}, 'hechsher': [...],
+    'fresh_frozen': [...], 'packaging': [...]}. Kept in `meat_choices`, so a category can stand before
     any item is under it (the owner, 2026-12-23: "Yoel wants to add a category,
     and then items under that category"); a value some item already holds and
     the table does not (a section a supplier's list brought) is listed too."""
-    out = {"category": [], "cut": {}, "hechsher": [], "packaging": []}
+    out = {**{field: [] for field in ROW_CHOICES}, "cut": {}, **{field: [] for field in PLAIN_CHOICES}}
     for r in con.execute("SELECT * FROM meat_choices ORDER BY position, rowid"):
         if r["field"] == "cut":
             out["cut"].setdefault(r["parent"], []).append(r["value"])
@@ -463,11 +473,16 @@ def choices(con):
         cat, meat = row["category"] or "", row["meat"]
         if cat and cat not in out["category"]:
             out["category"].append(cat)
+        for field in SORTED_CHOICES:
+            if row[field] and row[field] not in out[field]:
+                out[field].append(row[field])
         if meat.get("cut") and meat["cut"] not in out["cut"].get(cat, []):
             out["cut"].setdefault(cat, []).append(meat["cut"])
-        for field in ("hechsher", "packaging"):
+        for field in PLAIN_CHOICES:
             if meat.get(field) and meat[field] not in out[field]:
                 out[field].append(meat[field])
+    for field in SORTED_CHOICES:
+        out[field].sort(key=str.casefold)
     return out
 
 
@@ -476,11 +491,17 @@ def choice_use(con):
     use = {}
     for row in _list_rows(con):
         cat, meat = row["category"] or "", row["meat"]
-        for key in (("category", "", cat), ("cut", cat, meat.get("cut")),
-                    ("hechsher", "", meat.get("hechsher")), ("packaging", "", meat.get("packaging"))):
+        for key in (("category", "", cat), *((field, "", row[field]) for field in SORTED_CHOICES), ("cut", cat, meat.get("cut")),
+                    *((field, "", meat.get(field)) for field in PLAIN_CHOICES)):
             if key[2]:
                 use[key] = use.get(key, 0) + 1
     return use
+
+
+def longest_choice(field):
+    """How long a name on the list `field` may be: MAX_CHOICE, or less when the
+    item's own column takes less (Pack / Weight)."""
+    return min([MAX_CHOICE] + [n for col, _label, _kind, n in FIELDS if col == field])
 
 
 def _choice(con, field, parent, value, taken_ok=None):
@@ -492,12 +513,13 @@ def _choice(con, field, parent, value, taken_ok=None):
     have = choices(con)
     if field == "cut":
         if parent not in have["category"]:
-            raise ValueError("Choose the category the cut belongs to.")
+            raise ValueError("Choose the category the sub category belongs to.")
         mine = have["cut"].get(parent, [])
     else:
         parent, mine = "", have[field]
-    if not value or len(value) > MAX_CHOICE:
-        raise ValueError(f"Type a name of at most {MAX_CHOICE} characters.")
+    longest = longest_choice(field)
+    if not value or len(value) > longest:
+        raise ValueError(f"Type a name of at most {longest} characters.")
     if any(v.casefold() == value.casefold() and v != taken_ok for v in mine):
         raise ValueError(f"{value} is already on the list.")
     return field, parent, value
@@ -509,8 +531,8 @@ def _store_choice(con, field, parent, value):
 
 
 def add_choice(con, field, value, parent=""):
-    """Put a new category, cut (under the category `parent`), hechsher or
-    packaging on its list. Returns the value as stored; ValueError when it is
+    """Put a new category, cut (under the category `parent`), brand, pack / weight, hechsher,
+    condition or packaging on its list. Returns the value as stored; ValueError when it is
     blank, too long or already there."""
     field, parent, value = _choice(con, field, parent, value)
     with con:
@@ -532,8 +554,8 @@ def rename_choice(con, field, old, new, user, parent=""):
             con.execute("UPDATE meat_choices SET parent = ? WHERE field = 'cut' AND parent = ?", (new, old))
     changed = 0
     for row in rows:
-        if field == "category":
-            after = dict(row, category=new) if row["category"] == old else None
+        if field in ROW_CHOICES:
+            after = dict(row, **{field: new}) if row[field] == old else None
         elif row["meat"].get(field) == old and (field != "cut" or (row["category"] or "") == parent):
             after = dict(row, meat=dict(row["meat"], **{field: new}))
         else:
@@ -564,11 +586,11 @@ def clean_meat(con, form, category):
     have, meat, problems = choices(con), {}, []
     for col, label, kind in MEAT_FIELDS:
         text = " ".join(str(form.get("meat_" + col) or "").split())
-        allowed = (("", "Yes") if kind == "check" else FRESH_FROZEN if kind == "fixed" else
+        allowed = (("", "Yes") if kind == "check" else
                    ["", *(have["cut"].get(category, []) if col == "cut" else have[col])])
         if text not in allowed:
-            problems.append(f"{text} is not a cut of {category or 'an item with no category'}. Choose one "
-                            "of its cuts, or add the cut on the lists page." if col == "cut" else
+            problems.append(f"{text} is not a sub category of {category or 'an item with no category'}. "
+                            "Choose one of its sub categories, or add it with + Add New." if col == "cut" else
                             f"{label}: {text} is not on the list.")
             text = ""
         meat[col] = text

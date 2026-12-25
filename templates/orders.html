@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set section = 'orders' %}
+{% block title %}{{ g.states[g.state]['name'] }} orders · Satla Spirits{% endblock %}
+{% block body %}
+{# The Orders tab (the owner, 2026-12-25): the state's QuickBooks invoices, newest first; orders() in catalog_web.py #}
+<main class="wrap"><div class="pad"><div class="col">
+  <div class="box">
+    {% if choose %}
+    {# New Order was pressed with no customer chosen: the drop-down opens that customer's New Order #}
+    <div class="invbar">
+      <select class="inp sm ordcust" aria-label="The customer of the new order" onchange="if (this.value) location.href = this.value" autofocus>
+        <option value="">New Order for which customer?</option>
+        {% for id, name in names.items() %}<option value="{{ url_for('order', company=g.state, cid=id) }}">{{ name }}</option>{% endfor %}
+      </select>
+      <a class="btn" href="{{ url_for('orders', back=back) }}">Cancel</a>
+    </div>
+    {% else %}
+    <div class="invbar">
+      <select class="inp sm ordcust" aria-label="Customer" onchange="location.href = this.value">
+        <option value="{{ url_for('orders', back=back) }}">All customers</option>
+        {% for id, name in names.items() %}<option value="{{ url_for('orders', c=id, back=back) }}"{% if id == cid %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+      <select class="inp sm invback" aria-label="How far back to list" onchange="location.href = this.value">
+        {% for key, span in spans.items() %}<option value="{{ url_for('orders', c=cid, back=key) }}"{% if key == back %} selected{% endif %}>{{ span[0] }}</option>{% endfor %}
+      </select>
+      {% if takes %}<a class="btn pri" href="{{ url_for('order', company=g.state, cid=cid) if cid else url_for('orders', new=1, back=back) }}">New Order</a>{% endif %}
+    </div>
+    {% endif %}
+    <h3>{{ invoices|length }} {{ 'order' if invoices|length == 1 else 'orders' }}{% if cid %} · <a href="{{ url_for('customer', company=g.state, cid=cid) }}">{{ names[cid] }}</a>{% endif %}: QuickBooks invoices, {{ 'all of them' if back == 'all' else 'last ' ~ spans[back][0] ~ ' and any still open' }}, newest first</h3>
+    {% if invoices %}
+    <div class="list plain">
+      {% for v in invoices %}
+      <a class="rowbtn" href="{{ url_for('invoice', company=g.state, iid=v.id) }}">
+        <b>{% if not cid %}{{ v.customer }}{% else %}Invoice {{ v.doc_number }}{% endif %}</b>
+        <span class="meta">{% if not cid %}Invoice {{ v.doc_number }} · {% endif %}{{ v.date }} · {{ v['items'] }} {{ 'item' if v['items'] == 1 else 'items' }}</span>
+        <span class="end">{{ v.total|money }}<br><span class="st-{{ ('late' if v.late else 'open') if v.open else 'paid' }} small">{% if v.open %}{{ 'Past due' if v.late else 'Open' }}{% if (v.balance - v.total)|abs > 0.004 %} · {{ v.balance|money }} owed{% endif %}{% else %}Paid{% endif %}</span></span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="meta">No invoices {{ 'at all' if back == 'all' else 'in the last ' ~ spans[back][0] }}, and none open.</p>
+    {% endif %}
+    {% if takes %}<p class="meta">Orders sent by email appear here after the office invoices them in QuickBooks.</p>{% endif %}
+  </div>
+  {% include "_qbo_asof.html" %}
+</div></div></main>
+{% endblock %}

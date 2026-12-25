@@ -158,7 +158,7 @@
             <a class="rowbtn" href="{{ url_for('invoice', company=c['company'], iid=v.id) }}">
               <b>Invoice {{ v.doc_number }}</b>
               <span class="meta">{{ v.date }} · {{ v['items'] }} {{ 'item' if v['items'] == 1 else 'items' }}</span>
-              <span class="end">{{ v.total|money }}<br><span class="{{ 'open' if v.open else 'paid' }} small">{% if v.open %}{{ 'Past due' if v.late else 'Open' }}{% if (v.balance - v.total)|abs > 0.004 %} · {{ v.balance|money }} owed{% endif %}{% else %}Paid{% endif %}</span></span>
+              <span class="end">{{ v.total|money }}<br><span class="st-{{ ('late' if v.late else 'open') if v.open else 'paid' }} small">{% if v.open %}{{ 'Past due' if v.late else 'Open' }}{% if (v.balance - v.total)|abs > 0.004 %} · {{ v.balance|money }} owed{% endif %}{% else %}Paid{% endif %}</span></span>
             </a>
           </div>
           {% endfor %}

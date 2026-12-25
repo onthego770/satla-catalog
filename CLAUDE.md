@@ -48,7 +48,7 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - Illinois: inventory from MMK, customers and invoices from QuickBooks Illinois. Never read customers or orders from MMK (KOVAL's are there). Never add a product from QuickBooks alone.
 - Florida: everything from QuickBooks Florida. It also shows active QuickBooks items with no catalog entry ("Not in catalog"), unless hidden.
 - MEAT: a price list, not an inventory (`inventory: "list"`); customers and invoices from the Meat QuickBooks, admins only; no orders.
-- A meat item's own fields (cut, hechsher, Beis Yosef, fresh / frozen, packaging) are in `meat_details`, saved through `catalog_items.save()` under the row's `meat` key; its Category is the page's section. The lists behind them (`meat_choices`) are kept by admins on Admin > Add items > Lists; an item added by hand on the MEAT tab shows at once (`catalog_pricelist.add_by_hand()`).
+- A meat item's own fields (cut, hechsher, Beis Yosef, condition, packaging) are in `meat_details`, saved through `catalog_items.save()` under the row's `meat` key; its Category is the page's section. "Sub Category" on the pages is the `cut` column: the sub categories kept under each category (2026-12-24). "Condition" (Fresh, Frozen, Dry ...) is the `fresh_frozen` column. "Pack / Weight" is the `size` column (the suppliers' "Specs"). The lists behind them (`meat_choices`) are kept by admins on Items > Add items > Lists, and each drop-down of the item form ends with "+ Add New"; an item added by hand on the MEAT tab shows at once (`catalog_pricelist.add_by_hand()`).
 - A catalog entry serves every state whose inventory holds its SKU. A photo belongs to the SKU.
 - Hidden means hidden everywhere; a delete also hides the item. One exception he asked for (2026-12-17): the customer page's "What they buy" lists hidden and gone items the customer bought, as "Discontinued", behind its tick box only.
 - The refresh keeps two years of invoices for the pages and EVERY invoice in `qbo_invoice_history`, from which nothing is ever removed.
@@ -64,6 +64,8 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - An OUT item is marked, not blocked. A customer whose SPIRITS field says No is not offered spirits and cannot order them; blank counts as Yes.
 - Orders are emailed to the state's `order_email` with a copy to the salesman. An invoice email goes to the customer only.
 - KOVAL products (MMK only) show stock, have no price and cannot be ordered.
+- The header (2026-12-24): for an admin the state switch ends with ADMIN (Logins, Dashboard); the tabs are Catalog / Customers / Orders / Items, and Items (admins only) holds Add items and Item history.
+- The Orders tab (2026-12-25) lists the state's QuickBooks invoices, newest first (his answer: an order there is an invoice; nothing new is stored), with a customer drop-down and New Order; a salesman gets only their own customers' (`orders()`). An invoice's status is coloured the same everywhere: Open green, Past due red, Paid black.
 - Admin > Dashboard: the Sales card and money box for each state, KOVAL (sales and its profit and loss, his definitions of 2026-12-17) and all of Satla; `static/salescard.js` draws every Sales card. Each money box there ends with the company's P&L from QuickBooks' own report (`qbo.fetch_profit_and_loss()`, stored by the refresh); KOVAL's accounts and its share of the tax and MMK payments are taken out of the company that carries it (`insight.company_pnl()`). Under it, the company's balance sheet of today (`qbo.fetch_balance_sheet()`, `insight.balance()`); KOVAL has none.
 - KOVAL's sales totals are stored for an admin Dashboard only (table `mmk_koval_orders`, no customer names; `catalog_live.refresh_channel()`): the one exception (2026-12-17) to "no KOVAL customers or orders on the site". The refresh never triggers an MMK login.
 - ABV: the rule of 2026-11-18 (see the history) decides between QuickBooks Illinois, Florida and the catalog. Compare any figure from a store page with QuickBooks before saving it.
@@ -98,4 +100,5 @@ Session handoffs are `docs/HANDOFF-YYYY-MM-DD.md` (a letter marks a later one of
 - Visit notes; a customer statement.
 - No photo yet: `I-SR04-R`, `I-SR08-R`, `I-EY16R-20`, `I-TT02R-21` (checked 2026-12-16), and 23 of the GEN7 meat items.
 - The grape / ABV research list (`exports/wines-grape-abv-proposal-2026-11-18.csv`) waits for his answer.
+- Pack / Weight on the meat form: a drop-down for now; Yoel is to say whether it goes back to a typed box (Dovid, 2026-12-24).
 - He is weighing a move from QuickBooks to BooksGPT; not decided, nothing connected.

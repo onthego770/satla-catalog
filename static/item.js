@@ -315,3 +315,95 @@
   findGo.addEventListener("click", find);
   for (const f of [fsku, fname]) f.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); find(); } });
 })();
+
+/* A price-list (meat) item's drop-downs (the owner, 2026-12-24).
+   Sub Category follows Category: it lists only the sub categories of the
+   category chosen, and is emptied when the category changes to one that does
+   not have the value. Category, Sub Category, Brand, Pack / Weight, Hechsher, Condition and Packaging each end
+   with "+ Add New": a small box opens under the drop-down, the name typed is
+   put on that list at once (the lists page's own route, catalog_items.add_choice())
+   and chosen, and the rest of the form stays as it was typed. */
+(function () {
+  const form = document.querySelector("form[data-lists]");
+  if (!form) return;
+  const NEW = "+new", cuts = JSON.parse(form.dataset.cuts);
+  const cat = form.querySelector("#f-category"), sub = form.querySelector("#m-cut");
+  const category = () => (cat.value === NEW ? "" : cat.value);
+
+  function fillSub(keep) {
+    const list = cuts[category()] || [];
+    sub.replaceChildren(new Option("(blank)", ""), ...list.map(v => new Option(v, v)), new Option("+ Add New", NEW));
+    sub.value = list.includes(keep) ? keep : "";
+    sub.dataset.last = sub.value;
+  }
+
+  function close(sel) {
+    const row = sel.parentNode.querySelector(".addnew");
+    if (row) row.remove();
+    if (sel.value === NEW) sel.value = sel.dataset.last || "";
+  }
+
+  function open(sel) {
+    const row = document.createElement("span");
+    row.className = "addnew";
+    row.innerHTML = '<span class="srow"><input class="inp" maxlength="' + sel.dataset.longest + '" placeholder="New ' + sel.dataset.what +
+      '" aria-label="New ' + sel.dataset.what + '"> <button class="btn sm pri" type="button">Add</button> <button class="btn sm" type="button">Cancel</button></span>' +
+      '<span class="meta warn" role="alert" hidden></span>';
+    const box = row.querySelector("input"), [add, cancel] = row.querySelectorAll("button"), msg = row.querySelector(".warn");
+    const say = text => { msg.textContent = text; msg.hidden = !text; };
+    const parent = sel === sub ? category() : "";
+    if (sel === sub && !parent) { box.disabled = add.disabled = true; say("Choose the category first."); }
+
+    async function send() {
+      if (add.disabled) return;
+      if (!box.value.trim()) { say("Type the name first."); box.focus(); return; }
+      add.disabled = true; say("");
+      let r = null, status = 0;
+      try {
+        const answer = await fetch(form.dataset.lists, {method: "POST", credentials: "same-origin", headers: {"X-Requested-With": "fetch"},
+          body: new URLSearchParams({csrf: form.elements.csrf.value, action: "add", field: sel.dataset.list, parent: parent, value: box.value})});
+        status = answer.status; r = await answer.json();
+      } catch (e) { /* reported below */ }
+      add.disabled = false;
+      if (!r || !r.ok) { say((r && r.error) || (status ? "That did not work. Reload the page and try again." : "No connection. Try again.")); box.focus(); return; }
+      if (sel === sub) {
+        (cuts[parent] = cuts[parent] || []).push(r.value);
+        if (category() === parent) { row.remove(); fillSub(r.value); sub.focus(); return; }
+      } else {
+        sel.insertBefore(new Option(r.value, r.value), sel.querySelector('option[value="' + NEW + '"]'));
+      }
+      sel.value = sel.dataset.last = r.value;
+      row.remove();
+      if (sel === cat) fillSub("");
+      sel.focus();
+    }
+    add.addEventListener("click", send);
+    cancel.addEventListener("click", () => { close(sel); sel.focus(); });
+    box.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); send(); }
+      if (e.key === "Escape") { close(sel); sel.focus(); }
+    });
+    sel.insertAdjacentElement("afterend", row);
+    if (!box.disabled) box.focus();
+  }
+
+  form.querySelectorAll("select[data-list]").forEach(sel => {
+    sel.dataset.last = sel.value;
+    sel.addEventListener("change", () => {
+      const row = sel.parentNode.querySelector(".addnew");
+      if (row) row.remove();
+      if (sel.value === NEW) { open(sel); return; }
+      sel.dataset.last = sel.value;
+      if (sel === cat) { close(sub); fillSub(sub.value); }
+    });
+  });
+  /* Save with a box still open: the name in it is not on the list yet. */
+  form.addEventListener("submit", e => {
+    const row = form.querySelector(".addnew");
+    if (!row) return;
+    e.preventDefault();
+    const msg = row.querySelector(".warn");
+    msg.textContent = "Press Add to put this name on the list, or Cancel, before saving."; msg.hidden = false;
+    row.scrollIntoView({block: "center"});
+  });
+})();

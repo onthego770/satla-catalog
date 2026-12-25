@@ -14,7 +14,7 @@
 
   {% elif done %}
   <p class="okbox" role="status">Loaded. {{ done }}.</p>
-  <p class="meta">Every change is in Admin › Item history, where each can be undone. The PDF was kept on the server.</p>
+  <p class="meta">Every change is in Items › Item history, where each can be undone. The PDF was kept on the server.</p>
   <div><a class="btn pri" href="{{ url_for('catalog') }}">See the {{ state_name }} list</a></div>
 
   {% elif seen %}

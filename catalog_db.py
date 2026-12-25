@@ -219,11 +219,11 @@ CREATE TABLE IF NOT EXISTS meat_details (
     cut          TEXT,              -- the second level under its category (Chicken: Wings)
     hechsher     TEXT,
     beis_yosef   TEXT,              -- 'Yes' or NULL: an add-on to any hechsher
-    fresh_frozen TEXT,              -- 'Fresh', 'Frozen' or NULL
+    fresh_frozen TEXT,              -- the Condition: 'Fresh', 'Frozen', 'Dry' ... or NULL
     packaging    TEXT
 );
 CREATE TABLE IF NOT EXISTS meat_choices (
-    field    TEXT NOT NULL,             -- 'category', 'cut', 'hechsher' or 'packaging'
+    field    TEXT NOT NULL,             -- 'category', 'cut', 'brand', 'size', 'hechsher', 'fresh_frozen' or 'packaging'
     parent   TEXT NOT NULL DEFAULT '',  -- a cut's category; '' for the others
     value    TEXT NOT NULL,
     position INTEGER NOT NULL,          -- the order they were added in

@@ -12,21 +12,28 @@
         <option value="">New Order for which customer?</option>
         {% for id, name in names.items() %}<option value="{{ url_for('order', company=g.state, cid=id) }}">{{ name }}</option>{% endfor %}
       </select>
-      <a class="btn" href="{{ url_for('orders', back=back) }}">Cancel</a>
+      <a class="btn" href="{{ url_for('orders', back=back, show=show) }}">Cancel</a>
     </div>
     {% else %}
     <div class="invbar">
       <select class="inp sm ordcust" aria-label="Customer" onchange="location.href = this.value">
-        <option value="{{ url_for('orders', back=back) }}">All customers</option>
-        {% for id, name in names.items() %}<option value="{{ url_for('orders', c=id, back=back) }}"{% if id == cid %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        <option value="{{ url_for('orders', back=back, show=show) }}">All customers</option>
+        {% for id, name in names.items() %}<option value="{{ url_for('orders', c=id, back=back, show=show) }}"{% if id == cid %} selected{% endif %}>{{ name }}</option>{% endfor %}
       </select>
       <select class="inp sm invback" aria-label="How far back to list" onchange="location.href = this.value">
-        {% for key, span in spans.items() %}<option value="{{ url_for('orders', c=cid, back=key) }}"{% if key == back %} selected{% endif %}>{{ span[0] }}</option>{% endfor %}
+        {% for key, span in spans.items() %}<option value="{{ url_for('orders', c=cid, back=key, show=show) }}"{% if key == back %} selected{% endif %}>{{ span[0] }}</option>{% endfor %}
       </select>
-      {% if takes %}<a class="btn pri" href="{{ url_for('order', company=g.state, cid=cid) if cid else url_for('orders', new=1, back=back) }}">New Order</a>{% endif %}
+      {% if takes %}<a class="btn pri" href="{{ url_for('order', company=g.state, cid=cid) if cid else url_for('orders', new=1, back=back, show=show) }}">New Order</a>{% endif %}
     </div>
     {% endif %}
-    <h3>{{ invoices|length }} {{ 'order' if invoices|length == 1 else 'orders' }}{% if cid %} · <a href="{{ url_for('customer', company=g.state, cid=cid) }}">{{ names[cid] }}</a>{% endif %}: QuickBooks invoices, {{ 'all of them' if back == 'all' else 'last ' ~ spans[back][0] ~ ' and any still open' }}, newest first</h3>
+    {# All / Open / Past Due (the owner, 2026-12-25): links, so the list and its count come from the server #}
+    <div class="invbar"><div class="seg" role="group" aria-label="Which invoices to list">
+      {% for key, word in ((none, 'All'), ('open', 'Open'), ('late', 'Past Due')) %}
+      {% if counts[key or 'all'] or key == show %}<a class="btn sm" href="{{ url_for('orders', c=cid, back=back, show=key) }}"{% if key == show %} aria-current="true"{% endif %}>{{ word }} ({{ counts[key or 'all'] }})</a>
+      {% else %}<button type="button" class="btn sm" disabled>{{ word }} (0)</button>{% endif %}
+      {% endfor %}
+    </div></div>
+    <h3>{{ invoices|length }} {{ {'open': 'open ', 'late': 'past due '}[show] if show }}{{ 'order' if invoices|length == 1 else 'orders' }}{% if cid %} · <a href="{{ url_for('customer', company=g.state, cid=cid) }}">{{ names[cid] }}</a>{% endif %}: QuickBooks invoices, {% if show == 'late' %}open and past their due date{% elif show == 'open' %}every one still open{% else %}{{ 'all of them' if back == 'all' else 'last ' ~ spans[back][0] ~ ' and any still open' }}{% endif %}, newest first</h3>
     {% if invoices %}
     <div class="list plain">
       {% for v in invoices %}
@@ -38,7 +45,7 @@
       {% endfor %}
     </div>
     {% else %}
-    <p class="meta">No invoices {{ 'at all' if back == 'all' else 'in the last ' ~ spans[back][0] }}, and none open.</p>
+    <p class="meta">{% if show %}No {{ 'past due' if show == 'late' else 'open' }} invoices.{% else %}No invoices {{ 'at all' if back == 'all' else 'in the last ' ~ spans[back][0] }}, and none open.{% endif %}</p>
     {% endif %}
     {% if takes %}<p class="meta">Orders sent by email appear here after the office invoices them in QuickBooks.</p>{% endif %}
   </div>

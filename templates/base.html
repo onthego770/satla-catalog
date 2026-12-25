@@ -22,6 +22,7 @@
       <form class="states" method="post" action="{{ url_for('set_state') }}" role="group" aria-label="State">
         <input type="hidden" name="csrf" value="{{ form_token() }}">
         <input type="hidden" name="section" value="{{ section or '' }}">
+        {% if items_page %}<input type="hidden" name="page" value="{{ items_page }}">{% endif %}
         {% for code in g.allowed %}<button type="submit" name="state" value="{{ code }}" aria-pressed="{{ 'true' if code == g.state and section != 'admin' else 'false' }}" title="{{ g.states[code]['name'] }}">{{ code }}</button>{% endfor %}
         {% if g.user['is_admin'] %}<a href="{{ url_for('admin_users') }}"{% if section == 'admin' %} aria-current="page"{% endif %} title="Logins, Dashboard">ADMIN</a>{% endif %}
       </form>
@@ -50,12 +51,15 @@
       <button class="btn" type="submit" name="back" value="1">Back to {{ g.real['name'] }}</button>
     </form>
     {% endif %}
+    {# No tabs on the Admin pages (Logins, Dashboard): they belong to no state's catalog (the owner, 2026-12-25) #}
+    {% if section != 'admin' %}
     <nav class="tabs" aria-label="Sections">
       <a href="{{ url_for('catalog') }}"{% if section not in ('customers', 'orders', 'items', 'admin') %} aria-current="page"{% endif %}>Catalog</a>
       {% if g.state and has_customers(g.state) %}<a href="{{ url_for('customers') }}"{% if section == 'customers' %} aria-current="page"{% endif %}>Customers</a>
       <a href="{{ url_for('orders') }}"{% if section == 'orders' %} aria-current="page"{% endif %}>Orders</a>{% endif %}
       {% if g.user['is_admin'] and g.state %}<a href="{{ url_for('admin_items') }}"{% if section == 'items' %} aria-current="page"{% endif %}>Items</a>{% endif %}
     </nav>
+    {% endif %}
   </div>
 </header>
 {% endif %}

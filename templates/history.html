@@ -4,27 +4,34 @@
 {% block body %}
 <main class="wrap"><div class="pad">
   {% include "_items_nav.html" %}
-  <h2 class="title">Item history</h2>
+  <h2 class="title">Item history{% if state_name %}: {{ state_name }}{% endif %}</h2>
   {% if note %}<p class="okbox" role="status">{{ note }}</p>{% endif %}
   {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
-  <p class="meta">Every change made to a catalog item on the site, newest first. Undo puts the item back as it was before that change, photo included. Only the latest change to an item can be undone.</p>
+  <p class="meta">Every change made on the site to {% if state_name %}an item of the {{ state_name }} catalog{% else %}a catalog item{% endif %}, newest first.{% if state_name %} For another state's changes, use the state switch at the top; an item that is in no state's inventory is listed in every state.{% endif %} Undo puts the item back as it was before that change, photo included. Only the latest change to an item can be undone.</p>
+  <form class="srow bq" method="get" role="search">
+    <input class="inp" type="search" name="q" value="{{ q }}" maxlength="80" placeholder="Search name or item number" aria-label="Search item history" enterkeyhint="search">
+    <button class="btn" type="submit">Search</button>
+    {% if q %}<a class="link" href="{{ url_for('admin_history') }}">Clear</a>{% endif %}
+  </form>
+  {% if q %}<p class="meta" role="status">{{ 'More than ' if more }}{{ rows|length }} {{ 'change' if rows|length == 1 else 'changes' }} for “{{ q }}”.</p>
+  {% elif more %}<p class="meta">The newest {{ rows|length }} changes are shown. Search to find an older one.</p>{% endif %}
   <div class="list">
     {% for c in rows %}
     <div class="urow">
       <div>
-        <b>{% if c['in_catalog'] %}<a href="{{ url_for('admin_item', sku=c['sku']) }}">{{ c['name'] }}</a>{% else %}{{ c['name'] }}{% endif %}</b> <span class="st">{{ c['sku'] }}</span>
+        <b>{% if c['in_catalog'] %}<a href="{{ url_for('admin_item', sku=c['sku']) }}">{{ c['name'] }}</a>{% else %}{{ c['name'] }}{% endif %}</b> <span class="st">{{ c['sku'] }}</span>{% if c['mark'] %} <span class="st">{{ c['mark'] }}</span>{% endif %}
         <br><span class="meta"><time datetime="{{ c['when'].iso }}">{{ c['when'].text }}</time> · {{ c['user_name'] }}</span>
         {% for line in c['what'] %}<br><span class="small">{{ line }}</span>{% endfor %}
       </div>
       {% if c['undo'] %}
       <form method="post" class="uacts">
-        <input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="id" value="{{ c['id'] }}">
+        <input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="id" value="{{ c['id'] }}">{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
         <button class="btn sm" type="submit">Undo</button>
       </form>
       {% endif %}
     </div>
     {% else %}
-    <div class="empty">No item has been changed on the site yet.</div>
+    <div class="empty">{% if q %}No change matches “{{ q }}”{% if state_name %} in {{ state_name }}{% endif %}.{% else %}No item has been changed on the site yet.{% endif %}</div>
     {% endfor %}
   </div>
 </div></main>

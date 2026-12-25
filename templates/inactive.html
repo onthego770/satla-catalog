@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% set section = 'items' %}{% set items_page = 'inactive' %}
+{% block title %}Inactive · Satla Spirits{% endblock %}
+{% block body %}
+<main class="wrap"><div class="pad">
+  {% include "_items_nav.html" %}
+  <h2 class="title">Inactive: {{ state_name }}</h2>
+  {% if note %}<p class="okbox" role="status">{{ note }}</p>{% endif %}
+  <p class="meta">{{ rows|length }} {{ 'item' if rows|length == 1 else 'items' }} kept off Add items with its Hide button. They are still in {{ inventory_name }}, but they do not show on the catalog. A deleted item is here too. Show again puts one back on Add items.</p>
+  <div class="list">
+    {% for r in rows %}
+    <div class="rowline">
+      <div class="rowbtn"><b>{{ r['name'] }}</b><span class="meta">{{ r['sku'] }}{% if r['size'] %} · {{ r['size'] }}{% endif %}</span></div>
+      <form method="post"><input type="hidden" name="csrf" value="{{ form_token() }}"><input type="hidden" name="sku" value="{{ r['sku'] }}"><button class="btn sm" type="submit" aria-label="Show {{ r['name'] }} again">Show again</button></form>
+    </div>
+    {% else %}
+    <div class="empty">No inactive items in {{ state_name }}.</div>
+    {% endfor %}
+  </div>
+</div></main>
+{% endblock %}

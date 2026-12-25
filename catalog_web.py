@@ -343,8 +343,9 @@ def set_state():
         abort(400)
     session["state"] = code
     section = request.form.get("section")
-    if section == "items" and g.user["is_admin"]:
-        return redirect(url_for("admin_items"))      # Add items is a list for each state
+    if section == "items" and g.user["is_admin"]:    # each Items page is a list for each state
+        return redirect(url_for({"history": "admin_history", "inactive": "admin_inactive"}
+                                .get(request.form.get("page"), "admin_items")))
     return redirect(url_for(section if section in ("customers", "orders")
                             and _has_customers(code) else "catalog"))
 
@@ -586,6 +587,15 @@ def _when(stamp):
 def _cases(value):
     """Cases as text, to two decimals at most: 12, 3.5, 54.17 (never 12.0)."""
     return f"{round(value, 2):g}"
+
+
+def _pack(row):
+    """A product's pack as an order line shows it, "6 x 750ml": bottles per case
+    x bottle size. The size alone when the bottles per case are not known, ""
+    when neither is."""
+    size = (row["size"] or "").replace(" ", "")
+    bpc = row["bottles_per_case"]
+    return f"{_cases(bpc)} x {size}" if bpc and size else size
 
 
 def _state_figures(sku, state):
@@ -1201,7 +1211,7 @@ def _order_products(company, cid, barred=False):
         stop = bar and db.is_spirits(r)
         if stop and not barred:
             continue
-        out.append({**({"barred": 1} if stop else {}), "sku": sku, "name": r["name"], "size": r["size"], "brand": r["brand"],
+        out.append({**({"barred": 1} if stop else {}), "sku": sku, "name": r["name"], "size": r["size"], "pack": _pack(r), "bpc": r["bottles_per_case"] or None, "brand": r["brand"],
                     "pv": r["photo_v"], "cat": r["category"], "grape": r["grape"], "country": r["country"],
                     "region": r["region"], "reg": (prices.get(sku) or {}).get("price"),
                     "hand": _cases(hand) if hand is not None else None,
@@ -1238,7 +1248,9 @@ def orders():
     db.get_customer_invoices(). A salesman gets the invoices of their own
     customers only (db.customers(), the same rule as the Customers tab).
     ?c= one customer, ?back= how far back (INVOICE_SPANS, as on the customer
-    page), ?new=1 the drop-down picks the customer of a New Order instead."""
+    page), ?show=open|late the All / Open / Past Due buttons (the owner,
+    2026-12-25; every open invoice is in the list however old, so the buttons
+    only narrow it), ?new=1 the drop-down picks the customer of a New Order."""
     if not _has_customers(g.state):
         return render_template("message.html", title="No orders here", message=(
             f"{_state_name(g.state)} has no customers for this login on this site. "
@@ -1256,8 +1268,15 @@ def orders():
             for v in db.get_customer_invoices(g.db, g.state, cid, days=INVOICE_SPANS[back][1],
                                               today=_today().isoformat())
             if v["customer_id"] in names]
+    show = request.args.get("show")
+    show = show if show in ("open", "late") else None
+    counts = {"all": len(rows), "open": sum(1 for v in rows if v["open"]),
+              "late": sum(1 for v in rows if v["late"])}
+    if show:
+        rows = [v for v in rows if v[show]]
     takes = _takes_orders(g.state)
     return render_template("orders.html", invoices=rows, names=names, cid=cid, back=back,
+                           show=show, counts=counts,
                            spans=INVOICE_SPANS, takes=takes,
                            choose=takes and cid is None and request.args.get("new") == "1",
                            sources=_qbo_sources((g.state,)))
@@ -1272,10 +1291,11 @@ def order(company, cid):
     c = _customer(company, cid)
     copy = None
     iid = request.args.get("copy")
+    brief = _brief(company, cid)
     if request.args.get("due"):
         # From the customer page's "Start an order": the products that are due,
         # at their usual quantity. It uses the Copy Order path of order.js.
-        due = _brief(company, cid)["due"]
+        due = brief["due"]
         if due:
             copy = {"doc": "", "label": "Started from the products that are due",
                     "lines": due}
@@ -1292,8 +1312,21 @@ def order(company, cid):
             "back": url_for("customer", company=company, cid=cid),
             "send": url_for("order_send", company=company, cid=cid),
             "nonce": secrets.token_urlsafe(12)}
+    # What the list is sorted by (the owner, 2026-12-25: overdue items, then the
+    # most frequently ordered, then all the rest): `n` = on how many days this
+    # customer ever bought the product, `st` = where it stands against its
+    # usual gap, both from the customer page's own figures (insight.brief()).
+    products = _order_products(company, cid)
+    bought = {m["sku"]: m for m in brief["ever"] if not m["gone"]}
+    for p in products:
+        m = bought.get(p["sku"])
+        if m:
+            p["n"] = m["times_ever"]
+            if m["status"] in (insight.OVERDUE, insight.DUE):
+                p["st"] = m["status"]
+    info["overdue"], info["words"] = insight.OVERDUE, insight.STATUS_WORDS
     return render_template("order.html", c=c, info=info, sources=_order_sources(company),
-                           products=_order_products(company, cid))
+                           products=products)
 
 
 def _checked_order(company, cid, payload):
@@ -1313,21 +1346,37 @@ def _checked_order(company, cid, payload):
         if p["reg"] is None:
             raise ValueError(f"{p['name']} has no regular price in QuickBooks "
                              f"{_state_name(company)}, so it cannot be ordered.")
+        # Cases, and loose bottles beside them (the owner, 2026-12-25): a bottle
+        # costs the price per case / the bottles per case.
         try:
-            cases, price = round(float(ln.get("cases")), 2), round(float(ln.get("price")), 2)
+            cases, price = round(float(ln.get("cases") or 0), 2), round(float(ln.get("price")), 2)
+            bottles = int(ln.get("bottles") or 0)
         except (TypeError, ValueError):
-            raise ValueError(f"{p['name']}: the cases or the price is not a number.")
-        if not 0 < cases <= 9999 or not 0 <= price <= 99999:
-            raise ValueError(f"{p['name']}: check the cases and the price.")
+            raise ValueError(f"{p['name']}: the cases, the bottles or the price is not a number.")
+        if (not 0 <= cases <= 9999 or not 0 <= bottles <= 9999 or not cases + bottles > 0
+                or not 0 <= price <= 99999):
+            raise ValueError(f"{p['name']}: check the cases, the bottles and the price.")
+        if bottles and not p["bpc"]:
+            raise ValueError(f"{p['name']}: the bottles per case are not known, so it "
+                             "can be ordered in cases only.")
         if p["prev"] and abs(price - p["prev"]["p"]) < 0.005:
             src = "previous price"
         elif abs(price - p["reg"]) < 0.005:
             src = "regular price"
         else:
             src = "typed price"
-        lines.append({"p": p, "cases": cases, "price": price, "src": src,
-                      "total": round(cases * price, 2)})
+        lines.append({"p": p, "cases": cases, "bottles": bottles, "price": price, "src": src,
+                      "total": round((cases + (bottles / p["bpc"] if bottles else 0)) * price, 2)})
     return lines, str(payload.get("note") or "").strip()[:2000]
+
+
+def _order_qty(ln):
+    """An order line's quantity as the email says it: "2 cases", "3 bottles
+    (6 per case)" or "2 cases + 3 bottles (6 per case)"."""
+    c, b = ln["cases"], ln["bottles"]
+    parts = ([f"{_cases(c)} {'case' if c == 1 else 'cases'}"] if c else []) + (
+        [f"{b} {'bottle' if b == 1 else 'bottles'} ({_cases(ln['p']['bpc'])} per case)"] if b else [])
+    return " + ".join(parts)
 
 
 def _order_email(c, company, lines, note):
@@ -1337,7 +1386,7 @@ def _order_email(c, company, lines, note):
     subject = f"New order — {c['name']} — {today}"
     rows = [f"{ln['p']['sku']}  {ln['p']['name']}"
             + (f" ({ln['p']['size']})" if ln['p']['size'] else "") + "\n"
-            f"   {_cases(ln['cases'])} {'case' if ln['cases'] == 1 else 'cases'} @ "
+            f"   {_order_qty(ln)} @ "
             f"{money(ln['price'])} per case ({ln['src']}) = {money(ln['total'])}" for ln in lines]
     body = (f"Customer: {c['name']} ({_state_name(company)})\n"
             f"Salesman: {g.real['name']} <{g.real['email']}>\n\n" + "\n".join(rows) +
@@ -1892,8 +1941,8 @@ def admin_source_image():
 @admin_required
 def admin_items():
     """What can be added: the items of the current state's inventory that have
-    no catalog entry, less those an admin hid (a Hide button on each row, and
-    "Show again" under the list; a hidden item is also off the catalog). Also
+    no catalog entry, less those an admin hid (a Hide button on each row; they
+    are then on Items > Inactive, and a hidden item is also off the catalog). Also
     "Add new item" from scratch, and the catalog items no inventory holds yet."""
     if g.state is None:
         abort(404)
@@ -1910,19 +1959,39 @@ def admin_items():
             return redirect(url_for("admin_item", sku=sku))   # edit it, or add it from its inventory record
         return redirect(url_for("admin_item", sku=sku, new=1))
     if request.method == "POST":
-        sku = request.form.get("sku") or ""
-        row = next((r for r in rows if r["sku"] == sku), None)
-        if row is None:
-            abort(400)
-        hide = request.form.get("action") == "hide"
-        db.hide_item(g.db, sku, g.user["name"], hidden=hide)
-        _note(f"{row['name']} ({sku}) " + ("is hidden from this list." if hide else "is back on this list."))
-        return redirect(url_for("admin_items"))
+        return _hide_item(rows, True, "admin_items")
     hidden = db.hidden_items(g.db)
     return render_template("items.html", rows=[r for r in rows if r["sku"] not in hidden],
-                           hidden=[r for r in rows if r["sku"] in hidden],
                            state_name=_state_name(g.state), waiting=items.not_in_inventory(g.db),
                            listed=_price_list(g.state),
+                           inventory_name=g.states[g.state]["inventory"], note=_note())
+
+
+def _hide_item(rows, hide, back):
+    """Hide the posted `sku` (one of `rows`) from Add items, or show it again,
+    then go back to the page `back`."""
+    sku = request.form.get("sku") or ""
+    row = next((r for r in rows if r["sku"] == sku), None)
+    if row is None:
+        abort(400)
+    db.hide_item(g.db, sku, g.user["name"], hidden=hide)
+    _note(f"{row['name']} ({sku}) " + ("is now under Inactive." if hide else "is back on Add items."))
+    return redirect(url_for(back))
+
+
+@app.route("/admin/items/inactive", methods=["GET", "POST"])
+@admin_required
+def admin_inactive():
+    """Items > Inactive (the owner, 2026-12-25): the items of the current
+    state's inventory an admin hid on Add items, each with "Show again"."""
+    if g.state is None:
+        abort(404)
+    hidden = db.hidden_items(g.db)
+    rows = sorted((r for r in db.uncataloged(g.db, g.state) if r["sku"] in hidden),
+                  key=lambda r: (r["name"] or "").casefold())
+    if request.method == "POST":
+        return _hide_item(rows, False, "admin_inactive")
+    return render_template("inactive.html", rows=rows, state_name=_state_name(g.state),
                            inventory_name=g.states[g.state]["inventory"], note=_note())
 
 
@@ -1972,17 +2041,26 @@ def admin_choices():
 @app.route("/admin/history", methods=["GET", "POST"])
 @admin_required
 def admin_history():
+    """Items > Item history: the changes to the current state's items (and to
+    the items no state holds), newest first, with a search box that looks
+    through all of them; the page shows HISTORY_ROWS at a time."""
     error = None
+    q = " ".join((request.values.get("q") or "").split())[:80]
     if request.method == "POST":
         try:
             items.undo(g.db, request.form.get("id"), g.user)
             _note("The change was undone.")
-            return redirect(url_for("admin_history"))
+            return redirect(url_for("admin_history", q=q or None))
         except ValueError as e:
             error = str(e)
-    rows = [dict(c, when=_when(c["at"])) for c in items.changes(g.db)]
-    return render_template("history.html", rows=rows, note=_note(), error=error), \
-        (400 if error else 200)
+    rows = [dict(c, when=_when(c["at"]))
+            for c in items.changes(g.db, HISTORY_ROWS + 1, state=g.state, q=q)]
+    return render_template("history.html", rows=rows[:HISTORY_ROWS], more=len(rows) > HISTORY_ROWS,
+                           q=q, state_name=_state_name(g.state) if g.state else "",
+                           note=_note(), error=error), (400 if error else 200)
+
+
+HISTORY_ROWS = 200      # Item history shows this many changes; the search box reaches the rest
 
 
 # --- photos (behind the login, like everything else) ---------------------------

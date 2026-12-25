@@ -267,11 +267,15 @@ def new_sku(con):
 def not_in_inventory(con):
     """Catalog products that no state's inventory holds: they show in no state's
     catalog (an item added from scratch before QuickBooks or MMK had it)."""
-    have = set()
-    for state in db.states(con):
-        have |= set(db.snapshot(con, db.inv_source(state))["data"] or {})
+    have = set().union(*inventory_skus(con).values())
     return [dict(r) for r in con.execute("SELECT * FROM products ORDER BY name COLLATE NOCASE")
             if r["sku"] not in have]
+
+
+def inventory_skus(con):
+    """{state: the set of SKUs its inventory holds}, for every state."""
+    return {state: set(db.snapshot(con, db.inv_source(state))["data"] or {})
+            for state in db.states(con)}
 
 
 def suggestions(con):
@@ -771,14 +775,35 @@ def _text(value):
     return text if len(text) <= 60 else text[:57] + "…"
 
 
-def changes(con, limit=200):
+def changes(con, limit=200, state=None, q=""):
     """The latest changes, newest first, each a dict for the History page:
-    id, at, user_name, sku, action, name, `what` (a list of plain sentences) and
-    `undo` (True when it can still be taken back)."""
+    id, at, user_name, sku, action, name, `what` (a list of plain sentences),
+    `undo` (True when it can still be taken back) and `mark` ("Deleted" for an
+    item no longer in the catalog, "Not in any inventory" for a catalog item no
+    state holds, else "").
+
+    `state` keeps the changes to the items of that state's inventory (an item
+    two states hold is in both lists), plus the items NO state holds, which
+    would otherwise be in no list (the owner, 2026-12-25). `q` keeps the
+    changes whose item number, name then, or name now holds those words; it
+    looks through every stored change, and `limit` cuts what is returned."""
+    held = inventory_skus(con)
+    anywhere = set().union(*held.values())
+    mine = held.get(state, set()) if state else None
+    names = {r["sku"]: r["name"] or "" for r in con.execute("SELECT sku, name FROM products")}
+    words = (q or "").casefold().split()
     out = []
-    for c in con.execute("SELECT * FROM product_changes ORDER BY id DESC LIMIT ?", (limit,)):
+    for c in con.execute("SELECT * FROM product_changes ORDER BY id DESC"):
+        if len(out) >= limit:
+            break
+        if mine is not None and c["sku"] not in mine and c["sku"] in anywhere:
+            continue
         before = json.loads(c["before"]) if c["before"] else None
         after = json.loads(c["after"]) if c["after"] else None
+        name = (after or before or {}).get("name") or c["sku"]
+        hay = " ".join((c["sku"], name, names.get(c["sku"], ""))).casefold()
+        if not all(w in hay for w in words):
+            continue
         what = []
         if before is None and after is not None:
             what.append("Added to the catalog.")
@@ -798,8 +823,10 @@ def changes(con, limit=200):
         if c["action"] == "undo":
             what.insert(0, f"Undid change {c['undoes']}.")
         out.append({"id": c["id"], "at": c["at"], "user_name": c["user_name"], "sku": c["sku"],
-                    "action": c["action"], "name": (after or before or {}).get("name") or c["sku"],
+                    "action": c["action"], "name": name,
                     "what": what, "undo": can_undo(con, c),
+                    "mark": "Deleted" if c["sku"] not in names else
+                            "" if c["sku"] in anywhere else "Not in any inventory",
                     "in_catalog": after is not None})
     return out
 

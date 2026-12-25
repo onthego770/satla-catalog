@@ -1,4 +1,5 @@
 <nav class="subnav" aria-label="Items pages">
   <a href="{{ url_for('admin_items') }}"{% if items_page == 'add' %} aria-current="page"{% endif %}>Add items</a>
   <a href="{{ url_for('admin_history') }}"{% if items_page == 'history' %} aria-current="page"{% endif %}>Item history</a>
+  <a href="{{ url_for('admin_inactive') }}"{% if items_page == 'inactive' %} aria-current="page"{% endif %}>Inactive</a>
 </nav>

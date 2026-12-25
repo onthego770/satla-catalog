@@ -515,7 +515,8 @@ def brief(bk, cid, products, today, history=None):
       ever      every product the customer EVER bought, best seller of all
                 time first (the customer page's list; the owner, 2026-12-17:
                 "all time instead of 12 months"): the same records as `bought`
-                with `cases_ever` and its own `rank`. `history` is this
+                with `cases_ever`, `times_ever` (on how many days it was
+                bought) and its own `rank`. `history` is this
                 customer's buys from every invoice, {sku: {day: cases}}
                 (book() of the customer's whole history); without it, the
                 book's own stored invoices stand for "ever".
@@ -584,6 +585,7 @@ def brief(bk, cid, products, today, history=None):
         if sku in products:
             ever.append({**(by_sku.get(sku) or record(sku, by_day)),
                          "cases_ever": sum(by_day.values()), "first": min(by_day),
+                         "times_ever": len(by_day),
                          "gone": bool(products[sku].get("gone"))})
     ever.sort(key=lambda m: (-m["cases_ever"], m["name"].casefold()))
     listed = 0

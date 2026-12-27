@@ -96,7 +96,7 @@
   const THEN = {type: [AZ, "brand", "country"], country: [AZ, "brand", "type"], brand: [AZ, "type"]};
   const TYPES = [...SUB.wine, ...SUB.spirits];           /* types in this order, any other after them A to Z */
   const KINDS = JSON.parse(view.dataset.kinds || "[]");  /* the kinds in the sheet's order (pricelist.kinds()) */
-  const S = {q: "", menu: "all", picks: [], subs: {wine: [], spirits: []}, f: blankF(), openF: {country: true}, drawer: false, wide: wideQuery.matches, scroll: 0, g1: "", g2: ""};
+  const S = {q: "", menu: "all", picks: [], subs: {wine: [], spirits: []}, f: blankF(), openF: {country: true}, drawer: false, wide: wideQuery.matches, scroll: 0, g1: "", g2: "", sel: [], selOnly: false};
   const saved = load(KEY);
   if (saved) {
     S.q = saved.q || ""; S.scroll = saved.scroll || 0;
@@ -110,9 +110,11 @@
     /* only the filters that exist today: a tab saved earlier may hold others */
     for (const k in S.f) if (saved.f && Array.isArray(saved.f[k])) S.f[k] = saved.f[k];
     Object.assign(S.openF, saved.openF || {});
+    /* the items ticked for a custom catalog: those the list still holds */
+    if (LIST && Array.isArray(saved.sel)) { S.sel = [...new Set(saved.sel)].filter(k => BY[k]); S.selOnly = !!saved.selOnly && S.sel.length > 0; }
     if (!LIST && THEN[saved.g1]) { S.g1 = saved.g1; S.g2 = THEN[S.g1].includes(saved.g2) ? saved.g2 : THEN[S.g1][0]; }
   }
-  function save() { store(KEY, {q: S.q, menu: S.menu, picks: S.picks, subs: S.subs, f: S.f, openF: S.openF, g1: S.g1, g2: S.g2, scroll: window.scrollY}); }
+  function save() { store(KEY, {q: S.q, menu: S.menu, picks: S.picks, subs: S.subs, f: S.f, openF: S.openF, g1: S.g1, g2: S.g2, sel: S.sel, selOnly: S.selOnly, scroll: window.scrollY}); }
 
   /* ---------- catalog logic ---------- */
   function kindMatch(k, p) {
@@ -217,7 +219,8 @@
       }
       return h + "</div>";
     }
-    if (LIST) return h + filterRowsHTML(base) + listHTML(res);
+    /* "Show selected": the ticked items, whatever the search and the buttons hide */
+    if (LIST) return h + filterRowsHTML(base) + listHTML(S.selOnly ? picked() : res);
     h += '<div class="cat">';
     if (S.wide) h += '<div><div class="count"><b>Filters</b>' + (nFilters() ? '<button class="link" data-act="clear">Clear all</button>' : "") + "</div>" + filtersHTML(base) + "</div>";
     h += '<div class="col"><div class="count"><span><b>' + res.length + "</b> of " + P.length + ' products</span>' + groupHTML() + pdfHTML(res) +
@@ -271,11 +274,21 @@
      with nothing filtered, everything. Without the price column unless the
      viewer may see prices. A form, because a few hundred item numbers do not
      fit in an address. */
+  /* A custom catalog (the owner, 2026-12-27, for a price list's page: "a
+     checkbox ... that we can select to include in the pdf"; "it will select
+     all, except for if it finds that anything has been checked. If so, it
+     only selects the checked box"). `S.sel` holds the item numbers ticked;
+     a tick stays when the search or a button hides its row, and lasts as long
+     as the browser tab. With any tick the Download buttons send the ticked
+     items in place of the items shown. */
+  const picked = () => P.filter(p => S.sel.includes(p.sku));
   function pdfHTML(res) {
     const pdf = view.dataset.pdfUrl;
+    if (LIST && S.sel.length) res = picked();
     if (!pdf || !res.length) return "";
     /* Grouped: every item shown is sent, in the order shown, with the two groupings. */
-    const part = res.length < P.length, shown = part ? " (" + res.length + " shown)" : "", by = !LIST && S.g1;
+    const part = res.length < P.length || (LIST && S.sel.length > 0), by = !LIST && S.g1;
+    const shown = LIST && S.sel.length ? " (" + res.length + " selected)" : part ? " (" + res.length + " shown)" : "";
     return '<form class="srow" method="post" action="' + pdf + '" data-pdf="1"><input type="hidden" name="csrf" value="' + esc(view.dataset.csrf) + '">' +
       (part || by ? '<input type="hidden" name="only" value="' + esc(res.map(p => p.sku).join(",")) + '">' : "") +
       (by ? '<input type="hidden" name="g1" value="' + S.g1 + '">' + (S.g2 === AZ ? "" : '<input type="hidden" name="g2" value="' + S.g2 + '">') : "") +
@@ -292,15 +305,18 @@
       for (const k in S.f) if (!isListF(k)) for (const v of S.f[k]) h += '<button class="chip x" data-act="unf" data-f="' + k + '" data-v="' + esc(v) + '" aria-label="Remove filter ' + esc(v) + '">' + esc(chipLabel(k, v)) + " ×</button>";
       h += "</div>";
     }
+    if (S.sel.length) h += '<div class="selbar" role="status"><span><b>' + S.sel.length + " selected</b> for the PDF" + (S.selOnly ? "" : ", " + res.filter(p => S.sel.includes(p.sku)).length + " of them showing") +
+      '</span><button class="btn sm" id="sel-only" data-act="selonly" aria-pressed="' + S.selOnly + '">' + (S.selOnly ? "Show all" : "Show selected") + '</button><button class="btn sm" id="sel-clear" data-act="selclear">Clear</button></div>';
     if (!P.length) return h + '<div class="empty"><b>No items are listed here yet.</b></div>';
     if (!res.length) return h + '<div class="empty"><b>No items match.</b><br>Change the search or the buttons pressed.</div>';
-    const cols = 6 + (PRICES ? 1 : 0);
-    h += '<div class="tw"><table class="sheet"><thead><tr><th></th><th>SKU</th><th>Description</th><th>UPC</th><th>Brand</th><th>Pack / Weight</th>' + (PRICES ? '<th class="num">Price</th>' : "") + "</tr></thead><tbody>";
+    const cols = 7 + (PRICES ? 1 : 0), nOn = res.filter(p => S.sel.includes(p.sku)).length;
+    h += '<div class="tw"><table class="sheet"><thead><tr><th class="tick"><input type="checkbox" id="sel-all" data-selall="1"' + (nOn === res.length ? " checked" : "") + (nOn && nOn < res.length ? ' data-some="1"' : "") + ' aria-label="Select every item shown, for the PDF"></th><th></th><th>SKU</th><th>Description</th><th>UPC</th><th>Brand</th><th>Pack / Weight</th>' + (PRICES ? '<th class="num">Price</th>' : "") + "</tr></thead><tbody>";
     let sec = null;
     for (const p of res) {
       if (p.cat !== sec) { sec = p.cat; h += '<tr class="sec"><th colspan="' + cols + '">' + esc(sec || "Other") + "</th></tr>"; }
       const href = "/product/" + encodeURIComponent(p.sku);
-      h += '<tr><td class="pic"><a href="' + href + '" tabindex="-1" aria-hidden="true">' + photo(p) + '</a></td><td class="mono">' + esc(p.sku) + '</td><td><a class="link" href="' + href + '">' + esc(p.name) + '</a></td><td class="mono">' + esc(p.upc) + "</td><td>" + esc(p.brand) + "</td><td>" + esc(p.size) + "</td>";
+      const on = S.sel.includes(p.sku);
+      h += "<tr" + (on ? ' class="on"' : "") + '><td class="tick"><input type="checkbox" id="sel-' + sid(p.sku) + '" data-sel="' + esc(p.sku) + '"' + (on ? " checked" : "") + ' aria-label="Select ' + esc(p.name) + ' for the PDF"></td><td class="pic"><a href="' + href + '" tabindex="-1" aria-hidden="true">' + photo(p) + '</a></td><td class="mono">' + esc(p.sku) + '</td><td><a class="link" href="' + href + '">' + esc(p.name) + '</a></td><td class="mono">' + esc(p.upc) + "</td><td>" + esc(p.brand) + "</td><td>" + esc(p.size) + "</td>";
       if (PRICES) h += '<td class="num">' + (PRICE_URL
         ? '<input class="inp price" id="pr-' + sid(p.sku) + '" data-price="' + esc(p.sku) + '" inputmode="decimal" autocomplete="off" value="' + priceText(p.price) + '" aria-label="Price of ' + esc(p.name) + '">'
         : (p.price == null ? "" : "$" + priceText(p.price))) + "</td>";
@@ -338,6 +354,7 @@
       const base = baseList(), n = base.filter(p => fMatch(p)).length;
       o = '<div class="overlay" data-act="closedrawer"><div class="drawer" role="dialog" aria-label="Filters"><div class="hd"><b>Filters</b>' + (nFilters() ? '<button class="link" data-act="clear">Clear all</button>' : "") + '</div><div class="bd" id="drawerbd">' + filtersHTML(base) + '</div><div class="ft"><span class="meta">' + n + ' products</span><button class="btn pri" data-act="closedrawer" data-x="1">Show products</button></div></div></div>';
     }
+    const some = document.querySelector("[data-some]"); if (some) some.indeterminate = true;
     ovl.innerHTML = o;
     document.body.style.overflow = o ? "hidden" : "";
     for (const id in keep) { const e = document.getElementById(id); if (e) { e.scrollTop = keep[id][0]; e.scrollLeft = keep[id][1]; } }
@@ -366,12 +383,22 @@
       case "closedrawer": if (e.target === b || d.x) { S.drawer = false; render(); } break;
       case "clear": S.f = blankF(); render(); break;
       case "unf": toggle(S.f[d.f], d.v); render(); break;
+      case "selonly": S.selOnly = !S.selOnly; render(); break;
+      case "selclear": S.sel = []; S.selOnly = false; render(); break;
     }
   });
   document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.in === "q") { S.q = e.target.value; render(); } });
   document.addEventListener("change", e => {
     const t = e.target;
     if (t.dataset && t.dataset.price) { savePrice(t); return; }
+    if (t.dataset && (t.dataset.sel || t.dataset.selall)) {
+      /* the box of the heading row ticks, or unticks, every item shown */
+      const rows = t.dataset.sel ? [t.dataset.sel] : [...document.querySelectorAll("[data-sel]")].map(b => b.dataset.sel);
+      S.sel = S.sel.filter(k => !rows.includes(k));
+      if (t.checked) S.sel.push(...rows);
+      if (!S.sel.length) S.selOnly = false;
+      render(); return;
+    }
     if (t.dataset && t.dataset.g) {
       if (t.dataset.g === "1") { S.g1 = THEN[t.value] ? t.value : ""; S.g2 = S.g1 ? THEN[S.g1][0] : ""; }
       else if (S.g1 && THEN[S.g1].includes(t.value)) S.g2 = t.value;

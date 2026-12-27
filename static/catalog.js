@@ -48,9 +48,11 @@
     {k: "vint", label: "Vintage", get: p => [p.vint], cmp: (a, b) => (a === "NV") - (b === "NV") || b.localeCompare(a)}
   ];
   /* A price list's own filters (the owner, 2026-12-24: "add the filter buttons
-     for the new fields on the MEAT page"): a row of buttons for each field
-     some item has a value in (filterRowsHTML()). Inside a row the buttons
-     pressed add up (CHK or OU); the rows narrow each other (CHK and Frozen). */
+     for the new fields on the MEAT page"; 2026-12-27: "turn to a ddlb where
+     default is "All", and they are on a row directly below the filters instead
+     of stacked"): ONE row under the category buttons with a drop-down for each
+     field some item has a value in (filterRowsHTML()). A drop-down holds All
+     or one value; the drop-downs narrow each other (CHK and Frozen). */
   const LIST_FG = [
     {k: "hech", label: "Hechsher", get: p => [p.h]},
     {k: "by", label: "", get: p => [p.by]},                /* its one button reads "Beis Yosef" */
@@ -187,11 +189,13 @@
     let h = "";
     for (const g of LIST_FG) {
       const o = options(g, base); if (!o.length) continue;
-      h += '<div class="chips mrow" id="fb-' + g.k + '" role="group" aria-label="' + (g.label || "Beis Yosef") + '">' + (g.label ? '<span class="flabel">' + g.label + "</span>" : "");
-      for (const [v, n] of o) h += '<button class="chip" id="fb-' + g.k + "-" + sid(v) + '" data-act="unf" data-f="' + g.k + '" data-v="' + esc(v) + '" aria-pressed="' + S.f[g.k].includes(v) + '">' + esc(v) + " <small>" + n + "</small></button>";
-      h += "</div>";
+      const f = S.f[g.k], name = g.label || "Beis Yosef";
+      if (f.length > 1) f.length = 1;                        /* a drop-down holds one choice */
+      h += '<span class="grp"><label class="flabel" for="fs-' + g.k + '">' + name + '</label><select class="psel" id="fs-' + g.k + '" data-fs="' + g.k + '"><option value="">All</option>';
+      for (const [v, n] of o) h += '<option value="' + esc(v) + '"' + (f[0] === v ? " selected" : "") + ">" + esc(v) + " (" + n + ")</option>";
+      h += "</select></span>";
     }
-    return h;
+    return h && '<div class="mrow" id="fb">' + h + "</div>";
   }
   const chipLabel = (k, v) => k === "mev" ? "Mevushal: " + v : k === "kfp" ? "Kosher for Passover" : k === "org" ? "Organic" : v;
 
@@ -373,6 +377,7 @@
       else if (S.g1 && THEN[S.g1].includes(t.value)) S.g2 = t.value;
       render(); return;
     }
+    if (t.dataset && t.dataset.fs) { S.f[t.dataset.fs] = t.value ? [t.value] : []; render(); return; }
     if (!(t.dataset && t.dataset.f)) return;
     toggle(S.f[t.dataset.f], t.dataset.v);
     render();
